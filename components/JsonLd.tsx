@@ -73,7 +73,8 @@ export default function JsonLd() {
       },
       "sameAs": [
         "https://twitter.com/welgpt",
-        "https://github.com/techgadgets86-del/WELGpt"
+        "https://github.com/techgadgets86-del/WELGpt",
+        "https://www.linkedin.com/company/welgpt/"
       ]
     },
 
