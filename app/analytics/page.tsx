@@ -287,7 +287,7 @@ export default function AnalyticsDashboard({ mode }: AnalyticsDashboardProps = {
         </p>
         <div className="flex flex-wrap items-center justify-center gap-3">
           <Link
-            href="/login"
+            href={`/login?redirect=${encodeURIComponent(pathname)}&switch=1`}
             className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm transition-all shadow-lg shadow-indigo-600/20"
           >
             Sign In with Company Email

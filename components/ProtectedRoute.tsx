@@ -15,6 +15,8 @@ export default function ProtectedRoute({ children }: { children: React.ReactNode
   const isPublicRoute = (path: string) =>
     path === "/login" ||
     path === "/pricing" ||
+    path === "/welcome" ||
+    path.startsWith("/welbuddy") ||
     path.startsWith("/ai-assistant") ||
     path.startsWith("/blog");
 
@@ -32,10 +34,11 @@ export default function ProtectedRoute({ children }: { children: React.ReactNode
           router.push("/dashboard");
         }
       } else if (!user && !isPublicRoute(pathname)) {
-        router.push("/login");
-      } else if (user && pathname === "/login") {
-        router.push("/");
+        const redirectSuffix = pathname && pathname !== "/" ? `?redirect=${encodeURIComponent(pathname)}` : "";
+        router.push(`/login${redirectSuffix}`);
       }
+      // Note: Do NOT redirect away from /login here; LoginPage handles safe post-login redirects
+      // and allows anonymous guests or users switching to company admin accounts to use /login.
     }
   }, [user, loading, router, pathname, isUserAdmin]);
 
@@ -62,7 +65,7 @@ export default function ProtectedRoute({ children }: { children: React.ReactNode
           </p>
           <div className="flex gap-3">
             <Link
-              href="/login"
+              href={`/login?redirect=${encodeURIComponent(pathname)}&switch=1`}
               className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm transition-all"
             >
               Sign In with Company Email
@@ -87,7 +90,7 @@ export default function ProtectedRoute({ children }: { children: React.ReactNode
 
   // If not loading, and no user, but not on login page, we'll return null while redirecting
   if (!user) {
-    return null; 
+    return null;
   }
 
   return <>{children}</>;

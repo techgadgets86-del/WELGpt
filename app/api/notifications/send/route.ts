@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { setVapidDetails, sendNotification } from 'web-push';
 import { VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT } from '@/lib/vapidConfig';
-import { adminDb, adminMessaging } from '@/lib/firebaseAdmin';
+import { adminAuth, adminDb, adminMessaging } from '@/lib/firebaseAdmin';
+import { isOfficialAdminEmail } from '@/lib/adminAuth';
 
 setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
 
@@ -9,6 +10,27 @@ export async function POST(req: Request) {
   try {
     const body = await req.json();
     const { userId, subscription, title, message, url, tag, channel } = body;
+
+    // Require either CRON/admin secret or valid Firebase ID token matching target userId
+    const cronHeader = req.headers.get('x-cron-secret') || req.headers.get('x-admin-key');
+    const isCronAuthorized = Boolean(process.env.CRON_SECRET && cronHeader === process.env.CRON_SECRET);
+
+    if (!isCronAuthorized) {
+      const authHeader = req.headers.get('authorization') || '';
+      if (!authHeader.startsWith('Bearer ')) {
+        return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      }
+      const token = authHeader.slice(7).trim();
+      try {
+        const decoded = await adminAuth.verifyIdToken(token);
+        const isAdmin = isOfficialAdminEmail(decoded.email);
+        if (!isAdmin && userId && decoded.uid !== userId) {
+          return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+        }
+      } catch {
+        return NextResponse.json({ error: 'Invalid authentication token' }, { status: 401 });
+      }
+    }
 
     const payload = JSON.stringify({
       title: title || 'WelBuddy AI • Daily Protocol',

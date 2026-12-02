@@ -89,101 +89,112 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       }
 
       if (currentUser) {
+        const backupKey = `welgpt_full_backup_${currentUser.uid}`;
         // Subscribe to user profile
         const userRef = doc(db, 'users', currentUser.uid);
-        unsubProfile = onSnapshot(userRef, (docSnap) => {
-          if (docSnap.exists()) {
-            const data = docSnap.data();
-            const lastActive = data.lastActiveDate || "";
-            const today = new Date().toISOString().split('T')[0];
-            
-            // Check streak logic (simple version)
-            let currentStreak = data.streak || 0;
-            if (lastActive) {
-              const lastDate = new Date(lastActive);
-              const currentDate = new Date(today);
-              const diffTime = Math.abs(currentDate.getTime() - lastDate.getTime());
-              const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)); 
+        unsubProfile = onSnapshot(
+          userRef,
+          (docSnap) => {
+            if (docSnap.exists()) {
+              const data = docSnap.data();
+              const lastActive = data.lastActiveDate || "";
+              const today = new Date().toISOString().split('T')[0];
               
-              if (diffDays > 1) {
-                currentStreak = 0;
-              }
-            }
-
-            // Token Reset Logic
-            let currentChatTokens = data.aiChatTokens ?? 5;
-            let currentPlanTokens = data.aiPlanTokens ?? 3;
-            let currentResetDate = data.tokenResetDate || today;
-            
-            if (currentResetDate !== today && !data.isPremium) {
-              currentChatTokens = 10;
-              currentPlanTokens = 3;
-              currentResetDate = today;
-              setDoc(userRef, { 
-                aiChatTokens: 5, 
-                aiPlanTokens: 3, 
-                tokenResetDate: today 
-              }, { merge: true });
-            }
-
-            setProfile({
-              isPremium: data.isPremium || false,
-              aiChatTokens: currentChatTokens,
-              aiPlanTokens: currentPlanTokens,
-              tokenResetDate: currentResetDate,
-              xp: data.xp || 0,
-              level: Math.floor((data.xp || 0) / 100) + 1,
-              streak: currentStreak,
-              lastActiveDate: lastActive,
-              goals: data.goals || [],
-              preferences: data.preferences || { dietary: "none", fitnessLevel: "beginner", focusAreas: [] },
-              recentActivity: data.recentActivity || [],
-              dailyPlan: data.dailyPlan || null,
-              coachMessage: data.coachMessage || undefined,
-              nutritionPlan: data.nutritionPlan || undefined
-            });
-            
-            // Full State Failsafe Restore if Firestore is missing critical data
-            if (!data.dailyPlan || !data.nutritionPlan) {
-              try {
-                const fullBackupStr = localStorage.getItem('welgpt_full_backup');
-                if (fullBackupStr) {
-                  const fullBackup = JSON.parse(fullBackupStr);
-                  setProfile(prev => prev ? { ...prev, ...fullBackup } : null);
-                  setDoc(doc(db, 'users', currentUser.uid), fullBackup, { merge: true });
+              // Check streak logic (simple version)
+              let currentStreak = data.streak || 0;
+              if (lastActive) {
+                const lastDate = new Date(lastActive);
+                const currentDate = new Date(today);
+                const diffTime = Math.abs(currentDate.getTime() - lastDate.getTime());
+                const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)); 
+                
+                if (diffDays > 1) {
+                  currentStreak = 0;
                 }
-              } catch(e) {}
+              }
+
+              // Token Reset Logic
+              let currentChatTokens = data.aiChatTokens ?? 5;
+              let currentPlanTokens = data.aiPlanTokens ?? 3;
+              let currentResetDate = data.tokenResetDate || today;
+              
+              if (currentResetDate !== today && !data.isPremium) {
+                currentChatTokens = 5;
+                currentPlanTokens = 3;
+                currentResetDate = today;
+                setDoc(userRef, { 
+                  aiChatTokens: 5, 
+                  aiPlanTokens: 3, 
+                  tokenResetDate: today 
+                }, { merge: true }).catch(() => {});
+              }
+
+              setProfile({
+                isPremium: data.isPremium || false,
+                aiChatTokens: currentChatTokens,
+                aiPlanTokens: currentPlanTokens,
+                tokenResetDate: currentResetDate,
+                xp: data.xp || 0,
+                level: Math.floor((data.xp || 0) / 100) + 1,
+                streak: currentStreak,
+                lastActiveDate: lastActive,
+                goals: data.goals || [],
+                preferences: data.preferences || { dietary: "none", fitnessLevel: "beginner", focusAreas: [] },
+                recentActivity: data.recentActivity || [],
+                dailyPlan: data.dailyPlan || null,
+                coachMessage: data.coachMessage || undefined,
+                nutritionPlan: data.nutritionPlan || undefined
+              });
+              
+              // Restore only backups owned by this UID (never leak another account's localStorage)
+              if (!data.dailyPlan || !data.nutritionPlan) {
+                try {
+                  const fullBackupStr = localStorage.getItem(backupKey);
+                  if (fullBackupStr) {
+                    const fullBackup = JSON.parse(fullBackupStr);
+                    if (fullBackup && typeof fullBackup === 'object') {
+                      setProfile(prev => prev ? { ...prev, ...fullBackup } : null);
+                      setDoc(doc(db, 'users', currentUser.uid), fullBackup, { merge: true }).catch(() => {});
+                    }
+                  }
+                } catch {}
+              }
+            } else {
+              // Initialize profile
+              const initData = { isPremium: false, aiChatTokens: 5, aiPlanTokens: 3, tokenResetDate: new Date().toISOString().split('T')[0], xp: 0, streak: 0, lastActiveDate: "", goals: [], preferences: { dietary: "none", fitnessLevel: "beginner", focusAreas: [] }, recentActivity: [], dailyPlan: null };
+              let fullBackup: Record<string, unknown> = {};
+              try {
+                const fullBackupStr = localStorage.getItem(backupKey);
+                if (fullBackupStr) fullBackup = JSON.parse(fullBackupStr);
+              } catch {}
+              
+              const mergedInit = { ...initData, ...fullBackup } as unknown as UserProfile;
+              setDoc(userRef, mergedInit as unknown as Record<string, unknown>).catch(() => {});
+              
+              setProfile({ 
+                isPremium: mergedInit.isPremium || false,
+                aiChatTokens: mergedInit.aiChatTokens ?? 5,
+                aiPlanTokens: mergedInit.aiPlanTokens ?? 3,
+                tokenResetDate: mergedInit.tokenResetDate || new Date().toISOString().split('T')[0],
+                xp: mergedInit.xp || 0, 
+                level: mergedInit.level || 1, 
+                streak: mergedInit.streak || 0, 
+                lastActiveDate: mergedInit.lastActiveDate || "", 
+                goals: mergedInit.goals || [], 
+                preferences: mergedInit.preferences || { dietary: "none", fitnessLevel: "beginner", focusAreas: [] }, 
+                recentActivity: mergedInit.recentActivity || [], 
+                dailyPlan: mergedInit.dailyPlan || null, 
+                coachMessage: mergedInit.coachMessage || undefined, 
+                nutritionPlan: mergedInit.nutritionPlan || undefined 
+              });
             }
-          } else {
-            // Initialize profile
-            const initData = { isPremium: false, aiChatTokens: 5, aiPlanTokens: 3, tokenResetDate: new Date().toISOString().split('T')[0], xp: 0, streak: 0, lastActiveDate: "", goals: [], preferences: { dietary: "none", fitnessLevel: "beginner", focusAreas: [] }, recentActivity: [], dailyPlan: null };
-            let fullBackup = {};
-            try {
-              const fullBackupStr = localStorage.getItem('welgpt_full_backup');
-              if (fullBackupStr) fullBackup = JSON.parse(fullBackupStr);
-            } catch(e) {}
-            
-            const mergedInit = { ...initData, ...fullBackup } as unknown as UserProfile;
-            setDoc(userRef, mergedInit as unknown as Record<string, unknown>);
-            
-            setProfile({ 
-              isPremium: mergedInit.isPremium || false,
-              aiChatTokens: mergedInit.aiChatTokens ?? 5,
-              aiPlanTokens: mergedInit.aiPlanTokens ?? 3,
-              tokenResetDate: mergedInit.tokenResetDate || new Date().toISOString().split('T')[0],
-              xp: mergedInit.xp || 0, 
-              level: mergedInit.level || 1, 
-              streak: mergedInit.streak || 0, 
-              lastActiveDate: mergedInit.lastActiveDate || "", 
-              goals: mergedInit.goals || [], 
-              preferences: mergedInit.preferences || { dietary: "none", fitnessLevel: "beginner", focusAreas: [] }, 
-              recentActivity: mergedInit.recentActivity || [], 
-              dailyPlan: mergedInit.dailyPlan || null, 
-              coachMessage: mergedInit.coachMessage || undefined, 
-              nutritionPlan: mergedInit.nutritionPlan || undefined 
-            });
+            setLoading(false);
+          },
+          (error) => {
+            console.warn('[AuthContext] Firestore profile snapshot error:', error);
+            setLoading(false);
           }
-        });
+        );
         setLoading(false);
       } else {
         // User is fully signed out.
@@ -241,17 +252,18 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const updateUserData = async (data: Partial<UserProfile>) => {
     if (!user) return;
     const userRef = doc(db, 'users', user.uid);
-    // Full State Failsafe Backup First!
+    const backupKey = `welgpt_full_backup_${user.uid}`;
+    // UID-scoped failsafe backup (prevents cross-account data leaks)
     try {
-      const existingBackupStr = localStorage.getItem('welgpt_full_backup');
+      const existingBackupStr = localStorage.getItem(backupKey);
       const existingBackup = existingBackupStr ? JSON.parse(existingBackupStr) : {};
       const newBackup = { ...existingBackup, ...data };
-      localStorage.setItem('welgpt_full_backup', JSON.stringify(newBackup));
+      localStorage.setItem(backupKey, JSON.stringify(newBackup));
       
       // Legacy keys for backward compatibility during transition
       if (data.dailyPlan) localStorage.setItem('welgpt_backup_plan', JSON.stringify(data.dailyPlan));
       if (data.coachMessage) localStorage.setItem('welgpt_backup_msg', data.coachMessage);
-    } catch (e) {}
+    } catch {}
 
     try {
       await setDoc(userRef, data, { merge: true });

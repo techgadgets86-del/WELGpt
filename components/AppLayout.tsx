@@ -169,7 +169,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                   </div>
                 </motion.div>
               </div>
-              <motion.button animate={{ opacity: sidebarOpen ? 1 : 0, display: sidebarOpen ? "block" : "none" }} onClick={() => signOut(auth)} className="p-2 text-gray-500 hover:text-red-400 transition-colors rounded-lg hover:bg-white/5">
+              <motion.button animate={{ opacity: sidebarOpen ? 1 : 0, display: sidebarOpen ? "block" : "none" }} onClick={async () => { await signOut(auth); router.push("/login"); }} className="p-2 text-gray-500 hover:text-red-400 transition-colors rounded-lg hover:bg-white/5" aria-label="Sign out">
                 <LogOut size={16} />
               </motion.button>
             </motion.div>
@@ -264,7 +264,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                       <p className="text-xs text-violet-400">Level {profile?.level || 1} • 🔥 {profile?.streak || 0} Streak</p>
                     </div>
                   </div>
-                  <button onClick={() => { signOut(auth); setMobileMenuOpen(false); }} className="p-3 bg-red-500/20 text-red-400 rounded-xl">
+                  <button onClick={async () => { await signOut(auth); setMobileMenuOpen(false); router.push("/login"); }} className="p-3 bg-red-500/20 text-red-400 rounded-xl" aria-label="Sign out">
                     <LogOut size={20} />
                   </button>
                 </div>

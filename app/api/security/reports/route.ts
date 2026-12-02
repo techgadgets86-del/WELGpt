@@ -32,9 +32,14 @@ export async function GET(req: Request) {
   }
 }
 
-export async function OPTIONS() {
+export async function OPTIONS(req: Request) {
+  const origin = req.headers.get('origin') || '';
+  const allowedOrigins = ['https://app.welgpt.space', 'https://welgpt.space', 'https://welgpt.com'];
   const res = new NextResponse(null, { status: 204 });
-  res.headers.set('Access-Control-Allow-Origin', '*');
+  if (allowedOrigins.includes(origin)) {
+    res.headers.set('Access-Control-Allow-Origin', origin);
+    res.headers.set('Vary', 'Origin');
+  }
   res.headers.set('Access-Control-Allow-Methods', 'GET, OPTIONS');
   res.headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-admin-key');
   return res;

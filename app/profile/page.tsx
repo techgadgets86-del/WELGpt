@@ -37,8 +37,8 @@ export default function ProfilePage() {
   };
   const router = useRouter();
 
-  const handleSignOut = () => {
-    signOut(auth);
+  const handleSignOut = async () => {
+    await signOut(auth);
     router.push('/login');
   };
 
