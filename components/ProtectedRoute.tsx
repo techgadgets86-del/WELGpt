@@ -23,6 +23,7 @@ export default function ProtectedRoute({ children }: { children: React.ReactNode
 
   const isPublicRoute = (path: string) =>
     path === "/login" ||
+    path === "/quiz" ||
     path === "/pricing" ||
     path === "/welcome" ||
     path.startsWith("/welbuddy") ||
@@ -61,13 +62,13 @@ export default function ProtectedRoute({ children }: { children: React.ReactNode
 
       if (!user) {
         setRedirectingToQuiz(true);
-        window.location.replace(QUIZ_URL);
+        router.replace(QUIZ_URL);
         return;
       }
 
       if (profileLoaded && !hasUsedApp) {
         setRedirectingToQuiz(true);
-        window.location.replace(QUIZ_URL);
+        router.replace(QUIZ_URL);
         return;
       }
       return;

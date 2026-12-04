@@ -610,13 +610,14 @@ export default function Home() {
                     Goal: <strong className="text-emerald-400">+{quizResult.summary.reclaim}h/day</strong>
                   </span>
                 </div>
-                <a
-                  href={QUIZ_URL}
+                <button
+                  type="button"
+                  onClick={() => router.push(QUIZ_URL)}
                   className="inline-flex items-center gap-1 text-xs font-semibold text-violet-300 hover:text-white transition-colors"
                 >
                   <RotateCcw size={12} />
                   <span>Retake Quiz</span>
-                </a>
+                </button>
               </div>
             )}
             

@@ -2,7 +2,7 @@ import type { RoutineTask } from "./AuthContext";
 
 export const QUIZ_COMPLETED_KEY = "welgpt_quiz_completed";
 export const QUIZ_RESULT_KEY = "welgpt_quiz_result";
-export const QUIZ_URL = "https://welgpt.space/quiz/?from=app";
+export const QUIZ_URL = "/quiz";
 
 export interface QuizPayload {
   age: number;

@@ -84,6 +84,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     return <main className="h-full bg-[#050510] text-white">{children}</main>;
   }
 
+  if (pathname === "/quiz") {
+    return <main className="h-full overflow-y-auto bg-[#070714] text-white">{children}</main>;
+  }
+
   return (
     <div className="flex flex-col md:flex-row h-[100dvh] bg-[#0a0a1a] text-gray-100 overflow-hidden font-sans">
       
