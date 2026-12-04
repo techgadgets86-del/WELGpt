@@ -94,21 +94,21 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         initial={{ width: 280 }}
         animate={{ width: sidebarOpen ? 280 : 80 }}
         transition={springTransition}
-        className="hidden md:flex flex-col border-r border-white/10 bg-[#111127] relative z-20 shrink-0"
+        className="hidden md:flex flex-col h-full max-h-[100dvh] border-r border-white/10 bg-[#111127] relative z-20 shrink-0 overflow-hidden"
       >
-        <div className="p-6 flex items-center justify-between min-h-[76px]">
+        <div className="p-5 flex items-center justify-between min-h-[72px] shrink-0">
           <motion.div animate={{ opacity: sidebarOpen ? 1 : 0, display: sidebarOpen ? "block" : "none" }}>
             <Image src="/logo-full.png" alt="WelGPT" width={120} height={28} className="h-[28px] w-auto object-contain" priority />
           </motion.div>
           <div className="flex items-center gap-1">
             <NotificationBell />
-            <button onClick={() => setSidebarOpen(!sidebarOpen)} className="p-2 rounded-lg hover:bg-white/10 transition-colors shrink-0">
+            <button onClick={() => setSidebarOpen(!sidebarOpen)} className="p-2 rounded-lg hover:bg-white/10 transition-colors shrink-0" aria-label={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"}>
               {sidebarOpen ? <X size={20} /> : <Menu size={20} />}
             </button>
           </div>
         </div>
 
-        <nav className="flex-1 p-4 space-y-2 mt-4 overflow-y-auto no-scrollbar pb-24">
+        <nav className="flex-1 min-h-0 px-4 py-2 space-y-1.5 overflow-y-auto no-scrollbar">
             {navItems.map((item, idx) => {
               const isActive = pathname === item.href;
               return (
@@ -132,7 +132,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
         {/* Viral Referral Pass Callout */}
         {sidebarOpen && (
-          <div className="px-4 pb-3">
+          <div className="px-4 py-2.5 shrink-0">
             <button
               onClick={() => setShowReferralModal(true)}
               className="w-full text-left p-3 rounded-2xl bg-gradient-to-r from-violet-900/30 via-purple-900/20 to-teal-900/20 border border-violet-500/30 hover:border-violet-500/60 transition-all group"
@@ -209,20 +209,24 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: "100%" }}
             transition={{ type: "spring", damping: 25, stiffness: 200 }}
-            className="fixed inset-0 z-50 bg-[#0a0a1a] flex flex-col pt-[env(safe-area-inset-top)]"
+            className="fixed inset-0 h-[100dvh] max-h-[100dvh] z-[70] bg-[#0a0a1a] flex flex-col pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
           >
-            <div className="p-4 flex justify-between items-center border-b border-white/10">
-              <span className="font-bold text-lg">Menu</span>
-              <button onClick={() => setMobileMenuOpen(false)} className="p-2 rounded-lg bg-white/10">
-                <X size={24} />
+            <div className="px-4 py-3 flex justify-between items-center border-b border-white/10 shrink-0">
+              <span className="font-bold text-lg text-white">Menu</span>
+              <button
+                onClick={() => setMobileMenuOpen(false)}
+                className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors"
+                aria-label="Close navigation menu"
+              >
+                <X size={22} />
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto p-4 space-y-2">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-1.5">
               {navItems.map((item, idx) => (
                 <Link href={item.href} key={idx} onClick={(e) => handleNavClick(e, item.href, item.restricted)}>
-                  <div className={`flex items-center gap-4 p-4 rounded-xl ${pathname === item.href ? 'bg-violet-500/20 text-white' : 'text-gray-400'}`}>
-                    <item.icon size={24} className={pathname === item.href ? 'text-violet-400' : ''} />
-                    <span className="font-medium text-lg">{item.label}</span>
+                  <div className={`flex items-center gap-3.5 px-4 py-3 rounded-xl ${pathname === item.href ? 'bg-violet-500/20 text-white' : 'text-gray-300 hover:bg-white/5'}`}>
+                    <item.icon size={22} className={pathname === item.href ? 'text-violet-400 shrink-0' : 'shrink-0'} />
+                    <span className="font-medium text-base">{item.label}</span>
                   </div>
                 </Link>
               ))}
@@ -233,9 +237,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                   setMobileMenuOpen(false);
                   setShowReferralModal(true);
                 }}
-                className="w-full text-left p-4 rounded-xl bg-gradient-to-r from-violet-900/40 to-teal-900/30 border border-violet-500/30 flex items-center justify-between mt-4"
+                className="w-full text-left p-3.5 rounded-xl bg-gradient-to-r from-violet-900/40 to-teal-900/30 border border-violet-500/30 flex items-center justify-between mt-3"
               >
-                <div>
+                <div className="min-w-0 pr-2">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-teal-400">
                     🎁 Free Pro Month
                   </span>
@@ -246,31 +250,31 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                     Invite 3 friends to the Focus Audit
                   </p>
                 </div>
-                <div className="w-8 h-8 rounded-full bg-violet-600/30 flex items-center justify-center text-violet-300">
+                <div className="w-8 h-8 rounded-full bg-violet-600/30 flex items-center justify-center text-violet-300 shrink-0">
                   &rarr;
                 </div>
               </button>
             </div>
             
-            {/* Mobile Footer Login */}
-            <div className="p-6 border-t border-white/10 pb-[env(safe-area-inset-bottom)]">
+            {/* Mobile Footer Login — always visible above safe area, never overlapped by bottom bar */}
+            <div className="shrink-0 p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] border-t border-white/10 bg-[#0d0d22]">
               {!loading && user ? (
-                <div className="flex items-center justify-between bg-white/5 p-4 rounded-2xl">
-                  <div className="flex items-center gap-3">
+                <div className="flex items-center justify-between gap-3 bg-white/5 p-3.5 rounded-2xl border border-white/10">
+                  <div className="flex items-center gap-3 min-w-0">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={user.photoURL || `https://ui-avatars.com/api/?name=${user.displayName || "User"}&background=7c3aed&color=fff`} className="w-12 h-12 rounded-full border border-white/10" alt="Profile" />
-                    <div>
-                      <p className="font-medium text-white">{user.displayName || "User"}</p>
-                      <p className="text-xs text-violet-400">Level {profile?.level || 1} • 🔥 {profile?.streak || 0} Streak</p>
+                    <img src={user.photoURL || `https://ui-avatars.com/api/?name=${user.displayName || "User"}&background=7c3aed&color=fff`} className="w-11 h-11 rounded-full border border-white/10 shrink-0" alt="Profile" />
+                    <div className="min-w-0">
+                      <p className="font-medium text-white text-sm truncate">{user.displayName || user.email || "User"}</p>
+                      <p className="text-xs text-violet-400 truncate">Level {profile?.level || 1} • 🔥 {profile?.streak || 0} Streak</p>
                     </div>
                   </div>
-                  <button onClick={async () => { await signOut(auth); setMobileMenuOpen(false); router.push("/login"); }} className="p-3 bg-red-500/20 text-red-400 rounded-xl" aria-label="Sign out">
-                    <LogOut size={20} />
+                  <button onClick={async () => { await signOut(auth); setMobileMenuOpen(false); router.push("/login"); }} className="p-2.5 bg-red-500/20 hover:bg-red-500/30 text-red-400 rounded-xl shrink-0 transition-colors" aria-label="Sign out">
+                    <LogOut size={18} />
                   </button>
                 </div>
               ) : (
                 <Link href="/login" onClick={() => setMobileMenuOpen(false)}>
-                  <button className="w-full py-4 rounded-xl bg-violet-600 text-white font-bold flex items-center justify-center gap-2">
+                  <button className="w-full py-3.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-bold flex items-center justify-center gap-2 transition-colors">
                     <LogIn size={20} /> Sign In or Register
                   </button>
                 </Link>
@@ -293,10 +297,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       {/* ============================================================== */}
       {/* MAIN CONTENT AREA */}
       {/* ============================================================== */}
-      <main className={`flex-1 overflow-y-auto overflow-x-hidden relative no-scrollbar bg-[#0a0a1a] ${
+      <main className={`flex-1 min-w-0 @container/main overflow-y-auto overflow-x-hidden relative no-scrollbar bg-[#0a0a1a] transition-[padding] duration-200 ${
         pathname === "/coach"
-          ? "px-2.5 sm:px-6 md:px-8 lg:px-12 pt-1 sm:pt-4 pb-[calc(4.8rem+env(safe-area-inset-bottom))] md:pb-6"
-          : "px-3.5 sm:px-6 md:px-8 lg:px-12 pt-3 sm:pt-6 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-8"
+          ? "px-2.5 sm:px-6 md:px-6 lg:px-10 pt-1 sm:pt-4 pb-[calc(4.8rem+env(safe-area-inset-bottom))] md:pb-6"
+          : "px-3.5 sm:px-6 md:px-6 lg:px-10 pt-3 sm:pt-6 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-8"
       } pl-[calc(0.75rem+env(safe-area-inset-left))] pr-[calc(0.75rem+env(safe-area-inset-right))]`}>        
         {children}
       </main>
@@ -304,7 +308,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       {/* ============================================================== */}
       {/* MOBILE BOTTOM NAVIGATION BAR */}
       {/* ============================================================== */}
-      <div className="md:hidden fixed bottom-0 left-0 right-0 bg-[#111127]/95 backdrop-blur-xl border-t border-white/10 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] z-50 shadow-[0_-10px_25px_rgba(0,0,0,0.6)]">
+      {!mobileMenuOpen && (
+      <div className="md:hidden fixed bottom-0 left-0 right-0 bg-[#111127]/95 backdrop-blur-xl border-t border-white/10 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] z-40 shadow-[0_-10px_25px_rgba(0,0,0,0.6)]">
         <div className="flex items-center justify-around px-2 py-1">
           {bottomNavItems.map((item, idx) => {
             const isActive = pathname === item.href;
@@ -324,6 +329,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           })}
         </div>
       </div>
+      )}
 
     </div>
   );

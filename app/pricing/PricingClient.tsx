@@ -254,7 +254,7 @@ export default function PricingClient({ initialCountry }: PricingClientProps) {
   };
 
   return (
-    <div className="min-h-screen bg-[var(--color-base-100)] text-white pt-24 pb-28 px-4 sm:px-6 relative selection:bg-teal-400 selection:text-black">
+    <div className="bg-[var(--color-base-100)] text-white pt-4 sm:pt-8 pb-12 px-1 sm:px-4 relative selection:bg-teal-400 selection:text-black">
       {/* Background ambient lighting */}
       <div className="absolute top-10 left-1/2 -translate-x-1/2 w-[700px] h-[350px] bg-teal-500/10 blur-[130px] pointer-events-none rounded-full" />
       <div className="absolute top-40 right-10 w-[400px] h-[300px] bg-purple-500/10 blur-[120px] pointer-events-none rounded-full" />
@@ -396,7 +396,7 @@ export default function PricingClient({ initialCountry }: PricingClientProps) {
         </div>
 
         {/* Pricing Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8 max-w-4xl mx-auto items-stretch mb-20">
+        <div className="grid grid-cols-1 @3xl/main:grid-cols-2 gap-6 max-w-4xl mx-auto items-stretch mb-16">
           {TIERS.map((tier, idx) => {
             const activePriceId = tier.priceId[billingCycle];
             const displayPrice = pricesByPriceId[activePriceId];
@@ -408,9 +408,9 @@ export default function PricingClient({ initialCountry }: PricingClientProps) {
                 initial={{ opacity: 0, y: 25 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.1 * (idx + 1) }}
-                className={`relative rounded-3xl p-8 flex flex-col justify-between transition-all duration-300 border ${
+                className={`relative rounded-3xl p-6 sm:p-8 flex flex-col justify-between transition-all duration-300 border ${
                   tier.popular
-                    ? "bg-gradient-to-b from-teal-950/40 via-[#111127] to-[#0d0d1e] border-teal-400/40 shadow-[0_0_40px_rgba(45,212,191,0.12)] scale-[1.02]"
+                    ? "bg-gradient-to-b from-teal-950/40 via-[#111127] to-[#0d0d1e] border-teal-400/40 shadow-[0_0_40px_rgba(45,212,191,0.12)]"
                     : "bg-[#0f0f1d]/80 border-white/10 hover:border-white/20"
                 }`}
               >

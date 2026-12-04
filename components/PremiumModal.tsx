@@ -1,6 +1,9 @@
+"use client";
+
 import { motion, AnimatePresence } from "framer-motion";
-import { Check, X, Zap, Crown, Target, Sparkles, Brain, Minus } from "lucide-react";
+import { Check, X, Crown, Sparkles, Minus } from "lucide-react";
 import { useState, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { useAuth } from "@/lib/AuthContext";
 import { useRevenueCat } from "@/lib/useRevenueCat";
 import { getPaddle } from "@/lib/paddle/client";
@@ -13,9 +16,14 @@ interface PremiumModalProps {
 
 export default function PremiumModal({ isOpen, onClose }: PremiumModalProps) {
   const [isProcessing, setIsProcessing] = useState(false);
+  const [mounted, setMounted] = useState(false);
   const { user, updateUserData } = useAuth();
   const { purchasePackage, packages, restorePurchases } = useRevenueCat();
   const [paddle, setPaddle] = useState<Paddle>();
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   useEffect(() => {
     // Only init Paddle on web
@@ -28,9 +36,24 @@ export default function PremiumModal({ isOpen, onClose }: PremiumModalProps) {
     }
   }, []);
 
+  // Lock body scroll and support Escape key while modal is open
+  useEffect(() => {
+    if (!isOpen || typeof document === "undefined") return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isOpen, onClose]);
+
   const handleSubscribe = async () => {
     setIsProcessing(true);
-    
+
     // Paddle Web Checkout
     if (typeof window !== "undefined" && !window.matchMedia("(display-mode: standalone)").matches && !navigator.userAgent.includes("Capacitor")) {
       setIsProcessing(false);
@@ -38,7 +61,7 @@ export default function PremiumModal({ isOpen, onClose }: PremiumModalProps) {
         alert("Payment system is still initializing. Please wait a second.");
         return;
       }
-      
+
       paddle.Checkout.open({
         settings: {
           displayMode: "overlay",
@@ -46,9 +69,9 @@ export default function PremiumModal({ isOpen, onClose }: PremiumModalProps) {
           theme: "dark",
           successUrl: `${window.location.origin}/welcome`
         },
-        items: [{ 
-          priceId: process.env.NEXT_PUBLIC_PADDLE_PRICE_PRO_MONTH || "pri_01m30qhbzrs6gyp4nddqnszyat", 
-          quantity: 1 
+        items: [{
+          priceId: process.env.NEXT_PUBLIC_PADDLE_PRICE_PRO_MONTH || "pri_01m30qhbzrs6gyp4nddqnszyat",
+          quantity: 1
         }],
         customer: user?.email ? { email: user.email } : undefined
       });
@@ -68,7 +91,7 @@ export default function PremiumModal({ isOpen, onClose }: PremiumModalProps) {
     } else if (packages && packages.length > 0) {
       alert("Purchase was cancelled or failed. Please try again.");
     }
-    
+
     setIsProcessing(false);
   };
 
@@ -85,146 +108,161 @@ export default function PremiumModal({ isOpen, onClose }: PremiumModalProps) {
     setIsProcessing(false);
   };
 
-  return (
+  if (!mounted) return null;
+
+  return createPortal(
     <AnimatePresence>
       {isOpen && (
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto"
+          onClick={onClose}
+          className="fixed inset-0 z-[120] bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 md:p-6 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-[calc(0.75rem+env(safe-area-inset-bottom))] pl-[calc(0.75rem+env(safe-area-inset-left))] pr-[calc(0.75rem+env(safe-area-inset-right))]"
         >
           <motion.div
-            initial={{ scale: 0.9, y: 20 }}
+            initial={{ scale: 0.95, y: 16 }}
             animate={{ scale: 1, y: 0 }}
-            exit={{ scale: 0.9, y: 20 }}
-            className="w-full max-w-4xl my-8 bg-gradient-to-b from-[#111127] to-[#0a0a1a] rounded-3xl border border-violet-500/30 p-6 md:p-10 shadow-2xl relative overflow-hidden"
+            exit={{ scale: 0.95, y: 16 }}
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label="WelGPT Adaptive Premium Pricing"
+            className="w-full max-w-4xl max-h-full flex flex-col bg-gradient-to-b from-[#111127] to-[#0a0a1a] rounded-2xl sm:rounded-3xl border border-violet-500/30 shadow-2xl relative overflow-hidden"
           >
             {/* Background glow */}
             <div className="absolute top-0 right-0 w-64 h-64 bg-violet-500/10 blur-[100px] rounded-full pointer-events-none" />
             <div className="absolute bottom-0 left-0 w-64 h-64 bg-teal-500/10 blur-[100px] rounded-full pointer-events-none" />
-            
-            <button 
-              onClick={onClose}
-              className="absolute top-6 right-6 text-gray-400 hover:text-white transition-colors z-10 p-2"
-            >
-              <X size={24} />
-            </button>
-            
-            <div className="text-center mb-10 relative z-10 mt-4">
-              <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-violet-500/20 text-violet-300 text-sm font-bold tracking-widest uppercase mb-6 border border-violet-500/30 shadow-[0_0_15px_rgba(124,58,237,0.2)]">
-                <Crown size={16} />
-                WelGPT Adaptive Premium
+
+            {/* Sticky always-visible header with Close (X) button */}
+            <div className="shrink-0 flex items-center justify-between gap-3 px-4 sm:px-6 md:px-8 py-3.5 sm:py-4 border-b border-white/10 bg-[#111127]/95 backdrop-blur-md z-20">
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-violet-500/20 text-violet-300 text-xs sm:text-sm font-bold tracking-wider uppercase border border-violet-500/30 shadow-[0_0_15px_rgba(124,58,237,0.2)]">
+                <Crown size={14} className="shrink-0" />
+                <span className="truncate">WelGPT Adaptive Premium</span>
               </div>
-              <h2 className="text-4xl md:text-6xl font-black text-white mb-6 leading-tight tracking-tight">
-                WelGPT <span className="text-transparent bg-clip-text bg-gradient-to-r from-violet-400 to-teal-400">adapts to you.</span>
-              </h2>
-              
-              <div className="flex flex-col md:flex-row items-center justify-center gap-4 text-gray-400 font-medium text-sm md:text-base">
-                <span>Today</span>
-                <span className="hidden md:block">→</span>
-                <span className="md:hidden">↓</span>
-                <span className="text-white">You take action</span>
-                <span className="hidden md:block">→</span>
-                <span className="md:hidden">↓</span>
-                <span className="text-violet-400">WelGPT learns</span>
-                <span className="hidden md:block">→</span>
-                <span className="md:hidden">↓</span>
-                <span className="text-teal-400">Tomorrow&apos;s plan changes</span>
-              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close pricing modal"
+                className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white border border-white/15 flex items-center justify-center shrink-0 transition-colors"
+              >
+                <X size={20} />
+              </button>
             </div>
-            
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-8 mb-10 relative z-10">
-              
-              {/* FREE TIER */}
-              <div className="bg-white/5 border border-white/10 rounded-3xl p-8 flex flex-col">
-                <h3 className="text-2xl font-bold text-gray-400 mb-2">Free</h3>
-                <p className="text-gray-500 text-sm mb-6 pb-6 border-b border-white/5">The foundational wellness toolkit.</p>
-                
-                <div className="space-y-4 flex-1">
-                  {[
-                    "Standard Daily Plan",
-                    "Unlimited General AI Chat",
-                    "5 Personalized AI Messages",
-                    "Basic Nutrition Tracking",
-                    "Basic Meditation Library",
-                    "Standard Analytics"
-                  ].map((feat, i) => (
-                    <div key={i} className="flex items-center gap-3 text-gray-400">
-                      <Minus size={16} className="text-gray-600 shrink-0" />
-                      <span className="text-sm">{feat}</span>
+
+            {/* Scrollable body constrained to usable display height */}
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-6 md:px-8 py-5 sm:py-6 relative z-10">
+              <div className="text-center mb-6 sm:mb-8">
+                <h2 className="text-2xl sm:text-4xl md:text-5xl font-black text-white mb-4 leading-tight tracking-tight">
+                  WelGPT <span className="text-transparent bg-clip-text bg-gradient-to-r from-violet-400 to-teal-400">adapts to you.</span>
+                </h2>
+
+                <div className="flex flex-col sm:flex-row flex-wrap items-center justify-center gap-2 sm:gap-3 text-gray-400 font-medium text-xs sm:text-sm">
+                  <span>Today</span>
+                  <span className="hidden sm:inline">&rarr;</span>
+                  <span className="sm:hidden">&darr;</span>
+                  <span className="text-white">You take action</span>
+                  <span className="hidden sm:inline">&rarr;</span>
+                  <span className="sm:hidden">&darr;</span>
+                  <span className="text-violet-400">WelGPT learns</span>
+                  <span className="hidden sm:inline">&rarr;</span>
+                  <span className="sm:hidden">&darr;</span>
+                  <span className="text-teal-400">Tomorrow&apos;s plan changes</span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6 mb-6 sm:mb-8">
+                {/* FREE TIER */}
+                <div className="bg-white/5 border border-white/10 rounded-2xl sm:rounded-3xl p-5 sm:p-7 flex flex-col">
+                  <h3 className="text-xl sm:text-2xl font-bold text-gray-300 mb-1.5">Free</h3>
+                  <p className="text-gray-400 text-xs sm:text-sm mb-4 pb-4 border-b border-white/5">The foundational wellness toolkit.</p>
+
+                  <div className="space-y-3 flex-1">
+                    {[
+                      "Standard Daily Plan",
+                      "Unlimited General AI Chat",
+                      "5 Personalized AI Messages",
+                      "Basic Nutrition Tracking",
+                      "Basic Meditation Library",
+                      "Standard Analytics"
+                    ].map((feat, i) => (
+                      <div key={i} className="flex items-center gap-3 text-gray-300">
+                        <Minus size={16} className="text-gray-500 shrink-0" />
+                        <span className="text-sm">{feat}</span>
+                      </div>
+                    ))}
+                    <div className="flex items-center gap-3 text-gray-400 opacity-75 mt-3 pt-3 border-t border-white/5">
+                      <span className="text-xs uppercase tracking-wider font-bold border border-gray-600 px-2 py-0.5 rounded text-gray-400">Ad-Supported</span>
                     </div>
-                  ))}
-                  <div className="flex items-center gap-3 text-gray-400 opacity-50 mt-4 pt-4 border-t border-white/5">
-                    <span className="text-xs uppercase tracking-wider font-bold border border-gray-600 px-2 py-0.5 rounded text-gray-500">Ad-Supported</span>
+                  </div>
+                </div>
+
+                {/* PREMIUM TIER */}
+                <div className="bg-gradient-to-b from-violet-900/40 to-teal-900/20 border border-violet-500/40 rounded-2xl sm:rounded-3xl p-5 sm:p-7 flex flex-col relative shadow-[0_0_30px_rgba(124,58,237,0.15)]">
+                  <div className="mb-3">
+                    <span className="inline-block bg-gradient-to-r from-violet-500 to-teal-500 text-white text-[11px] font-bold px-3.5 py-1 rounded-full uppercase tracking-widest shadow-lg">
+                      Recommended
+                    </span>
+                  </div>
+
+                  <h3 className="text-xl sm:text-2xl font-black text-white mb-1.5">Premium</h3>
+                  <p className="text-violet-300 text-xs sm:text-sm mb-4 pb-4 border-b border-violet-500/20">The adaptive personalization engine.</p>
+
+                  <div className="space-y-3 flex-1">
+                    {[
+                      "Adaptive Daily Plans",
+                      "Unlimited WelBuddy AI Co-Pilot",
+                      "Unlimited AI Plan Generations",
+                      "Personalized Nutrition Logic",
+                      "Adaptive Training Routines",
+                      "Advanced Health Analytics"
+                    ].map((feat, i) => (
+                      <div key={i} className="flex items-center gap-3 text-white">
+                        <Check size={18} className="text-teal-400 shrink-0" />
+                        <span className="text-sm font-bold">{feat}</span>
+                      </div>
+                    ))}
+                    <div className="flex items-center gap-3 text-emerald-400 mt-3 pt-3 border-t border-violet-500/20">
+                      <Sparkles size={16} className="shrink-0" />
+                      <span className="text-sm font-bold">Completely Ad-Free</span>
+                    </div>
                   </div>
                 </div>
               </div>
 
-              {/* PREMIUM TIER */}
-              <div className="bg-gradient-to-b from-violet-900/40 to-teal-900/20 border border-violet-500/40 rounded-3xl p-8 flex flex-col relative shadow-[0_0_40px_rgba(124,58,237,0.15)] transform md:scale-105">
-                <div className="absolute -top-4 right-8 bg-gradient-to-r from-violet-500 to-teal-500 text-white text-xs font-bold px-4 py-1.5 rounded-full uppercase tracking-widest shadow-lg">
-                  Recommended
-                </div>
-                
-                <h3 className="text-2xl font-black text-white mb-2">Premium</h3>
-                <p className="text-violet-300 text-sm mb-6 pb-6 border-b border-violet-500/20">The adaptive personalization engine.</p>
-                
-                <div className="space-y-4 flex-1">
-                  {[
-                    "Adaptive Daily Plans",
-                    "Unlimited WelBuddy AI Co-Pilot",
-                    "Unlimited AI Plan Generations",
-                    "Personalized Nutrition Logic",
-                    "Adaptive Training Routines",
-                    "Advanced Health Analytics"
-                  ].map((feat, i) => (
-                    <div key={i} className="flex items-center gap-3 text-white">
-                      <Check size={18} className="text-teal-400 shrink-0" />
-                      <span className="text-sm font-bold">{feat}</span>
-                    </div>
-                  ))}
-                  <div className="flex items-center gap-3 text-emerald-400 mt-4 pt-4 border-t border-violet-500/20">
-                    <Sparkles size={16} className="shrink-0" />
-                    <span className="text-sm font-bold">Completely Ad-Free</span>
-                  </div>
-                </div>
+              <div className="max-w-md mx-auto text-center pb-2">
+                <button
+                  onClick={handleSubscribe}
+                  disabled={isProcessing}
+                  className="w-full flex items-center justify-center gap-3 py-4 sm:py-5 rounded-2xl font-black tracking-wide text-white text-base sm:text-lg bg-gradient-to-r from-violet-600 to-teal-600 hover:scale-[1.01] transition-transform shadow-[0_0_30px_rgba(45,212,191,0.3)] mb-3 uppercase disabled:opacity-80 disabled:scale-100"
+                >
+                  {isProcessing ? (
+                    <>
+                      <motion.div
+                        animate={{ rotate: 360 }}
+                        transition={{ repeat: Infinity, duration: 1, ease: "linear" }}
+                        className="w-6 h-6 border-2 border-white/30 border-t-white rounded-full"
+                      />
+                      <span>Processing Securely...</span>
+                    </>
+                  ) : (
+                    "Unlock Adaptive Premium"
+                  )}
+                </button>
+                <p className="text-gray-400 text-xs sm:text-sm">Cancel anytime. Only $9.99/month.</p>
+                <button
+                  onClick={handleRestore}
+                  disabled={isProcessing}
+                  className="mt-3 text-xs font-bold text-gray-400 hover:text-white uppercase tracking-widest transition-colors"
+                >
+                  Restore Purchases
+                </button>
               </div>
-
             </div>
-            
-            <div className="relative z-10 max-w-md mx-auto text-center">
-              <button 
-                onClick={handleSubscribe}
-                disabled={isProcessing}
-                className="w-full flex items-center justify-center gap-3 py-5 rounded-2xl font-black tracking-wide text-white text-lg bg-gradient-to-r from-violet-600 to-teal-600 hover:scale-[1.02] transition-transform shadow-[0_0_30px_rgba(45,212,191,0.3)] mb-4 uppercase disabled:opacity-80 disabled:scale-100"
-              >
-                {isProcessing ? (
-                  <>
-                    <motion.div
-                      animate={{ rotate: 360 }}
-                      transition={{ repeat: Infinity, duration: 1, ease: "linear" }}
-                      className="w-6 h-6 border-2 border-white/30 border-t-white rounded-full"
-                    />
-                    <span>Processing Securely...</span>
-                  </>
-                ) : (
-                  "Unlock Adaptive Premium"
-                )}
-              </button>
-              <p className="text-gray-500 text-sm">Cancel anytime. Only $9.99/month.</p>
-              <button 
-                onClick={handleRestore}
-                disabled={isProcessing}
-                className="mt-4 text-xs font-bold text-gray-400 hover:text-white uppercase tracking-widest transition-colors"
-              >
-                Restore Purchases
-              </button>
-            </div>
-            
           </motion.div>
         </motion.div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 }

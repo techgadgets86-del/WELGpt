@@ -313,7 +313,7 @@ export default function LoginPage() {
     user && !user.isAnonymous && isTargetingAdmin && !isOfficialAdminEmail(user.email);
 
   return (
-    <div className="fixed inset-0 flex flex-col items-center justify-center bg-[#050510] overflow-y-auto p-4 py-8">
+    <div className="fixed inset-0 flex flex-col items-center bg-[#050510] overflow-y-auto p-4 py-8 pt-[calc(2rem+env(safe-area-inset-top))] pb-[calc(2rem+env(safe-area-inset-bottom))]">
       <motion.div
         animate={{ scale: [1, 1.1, 1], opacity: [0.15, 0.25, 0.15] }}
         transition={{ duration: 10, repeat: Infinity, ease: "easeInOut" }}
