@@ -1,16 +1,29 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useAuth } from "@/lib/AuthContext";
-import { useState, useEffect } from "react";
+import { useAuth, type RoutineTask } from "@/lib/AuthContext";
+import { useState, useEffect, useRef } from "react";
 import PremiumModal from "@/components/PremiumModal";
-import { Brain, Flame, Loader2, Activity, Sparkles } from "lucide-react";
+import { Brain, Loader2, Activity, Sparkles, RotateCcw, LogIn } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
+import { auth } from "@/lib/firebase";
+import { signInAnonymously } from "firebase/auth";
+import {
+  parseQuizParamsFromSearch,
+  buildRoutineFromQuiz,
+  QUIZ_COMPLETED_KEY,
+  QUIZ_RESULT_KEY,
+  QUIZ_URL,
+  type QuizRoutineResult,
+} from "@/lib/quizRoutineBuilder";
 
 export default function Home() {
-  const { user, profile, updateUserData, toggleTaskComplete, loading, setShowGuestModal } = useAuth();
+  const { user, profile, profileLoaded, updateUserData, toggleTaskComplete, loading, setShowGuestModal } = useAuth();
   const router = useRouter();
   const [showPremium, setShowPremium] = useState(false);
+  const [quizResult, setQuizResult] = useState<QuizRoutineResult | null>(null);
+  const freshQuizRef = useRef(false);
+  const persistedQuizRef = useRef(false);
   
   // Selection state for goals
   
@@ -34,6 +47,58 @@ export default function Home() {
   const handleBuildPlan = () => {
     setOnboardingStep(1);
   };
+
+  // Ingest personalized quiz result from URL (?quiz=done...) or localStorage
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const payload = parseQuizParamsFromSearch(window.location.search);
+    if (payload) {
+      const built = buildRoutineFromQuiz(payload);
+      freshQuizRef.current = true;
+      persistedQuizRef.current = false;
+      setQuizResult(built);
+      setHasPlan(true);
+      try {
+        localStorage.setItem(QUIZ_COMPLETED_KEY, "1");
+        localStorage.setItem(QUIZ_RESULT_KEY, JSON.stringify(built));
+      } catch {}
+      // Strip query string so page refreshes preserve task completion state
+      window.history.replaceState({}, "", "/");
+      if (!auth.currentUser) {
+        signInAnonymously(auth).catch(() => {});
+      }
+      return;
+    }
+
+    try {
+      const cached = localStorage.getItem(QUIZ_RESULT_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached) as QuizRoutineResult;
+        if (parsed?.dailyPlan?.date) {
+          setQuizResult(parsed);
+        }
+      }
+    } catch {}
+  }, []);
+
+  // Persist quiz routine into Firestore once auth and profile have resolved
+  useEffect(() => {
+    if (!user || !profileLoaded || !quizResult || persistedQuizRef.current) return;
+    const shouldWrite = freshQuizRef.current || !profile?.dailyPlan?.date;
+    if (!shouldWrite) return;
+
+    persistedQuizRef.current = true;
+    freshQuizRef.current = false;
+    updateUserData({
+      dailyPlan: quizResult.dailyPlan,
+      goals: quizResult.goals,
+      coachMessage: quizResult.coachMessage,
+      recentActivity: [
+        "Completed Cognitive Focus Quiz & Generated Routine",
+        ...(profile?.recentActivity || []),
+      ].slice(0, 10),
+    });
+  }, [user, profileLoaded, profile?.dailyPlan, profile?.recentActivity, quizResult, updateUserData]);
 
   const [isAdjustingPlan, setIsAdjustingPlan] = useState(false);
 
@@ -185,13 +250,35 @@ export default function Home() {
   const timeOfDay = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
   const firstName = user?.displayName ? user.displayName.split(' ')[0] : "";
   
-    // Calculate Live Progress
+  const activePlan = profile?.dailyPlan?.date ? profile.dailyPlan : quizResult?.dailyPlan || null;
+  const activeCoachMessage = profile?.coachMessage || quizResult?.coachMessage;
+
+  const handleToggleHomeTask = async (taskId: string, completed: boolean) => {
+    if (profile?.dailyPlan?.date) {
+      await toggleTaskComplete(taskId, completed);
+    }
+    if (quizResult) {
+      const updatedPlan = {
+        ...quizResult.dailyPlan,
+        morning: quizResult.dailyPlan.morning.map((t) => (t.id === taskId ? { ...t, completed } : t)),
+        afternoon: quizResult.dailyPlan.afternoon.map((t) => (t.id === taskId ? { ...t, completed } : t)),
+        evening: quizResult.dailyPlan.evening.map((t) => (t.id === taskId ? { ...t, completed } : t)),
+      };
+      const updatedResult: QuizRoutineResult = { ...quizResult, dailyPlan: updatedPlan };
+      setQuizResult(updatedResult);
+      try {
+        localStorage.setItem(QUIZ_RESULT_KEY, JSON.stringify(updatedResult));
+      } catch {}
+    }
+  };
+
+  // Calculate Live Progress
   let progressPercent = 0;
-  if (profile?.dailyPlan) {
+  if (activePlan) {
     let total = 0;
     let completed = 0;
-    (['morning', 'afternoon', 'evening'] as const).forEach((timeOfDay) => {
-      profile.dailyPlan![timeOfDay]?.forEach(task => {
+    (['morning', 'afternoon', 'evening'] as const).forEach((timeBlock) => {
+      activePlan[timeBlock]?.forEach((task: RoutineTask) => {
         total++;
         if (task.completed) completed++;
       });
@@ -199,7 +286,7 @@ export default function Home() {
     if (total > 0) progressPercent = Math.round((completed / total) * 100);
   }
 
-    const showDashboard = hasPlan || !!(profile?.dailyPlan && profile.dailyPlan.date);
+  const showDashboard = hasPlan || Boolean(activePlan);
   
   // Dynamic Subtitle Logic
   let subtitle = "What do you want to improve?";
@@ -503,9 +590,35 @@ export default function Home() {
                 </div>
               </div>
               <p className="text-2xl text-white font-medium leading-relaxed relative z-10 tracking-tight">
-                {profile?.coachMessage || "Dual engine active: Business execution locked, nervous system protected."}
+                {activeCoachMessage || "Dual engine active: Business execution locked, nervous system protected."}
               </p>
             </div>
+
+            {quizResult?.summary && (
+              <div className="mb-6 p-4 rounded-2xl bg-[#111127] border border-indigo-500/30 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-3 text-xs">
+                  <span className="px-2.5 py-1 rounded-full bg-indigo-500/20 text-indigo-300 font-bold">
+                    Quiz Calibrated
+                  </span>
+                  <span className="text-gray-300">
+                    Attention Age: <strong className="text-rose-400">{quizResult.summary.age}y</strong>
+                  </span>
+                  <span className="text-gray-300">
+                    Fragmentation: <strong className="text-amber-400">{quizResult.summary.frag}/100</strong>
+                  </span>
+                  <span className="text-gray-300">
+                    Goal: <strong className="text-emerald-400">+{quizResult.summary.reclaim}h/day</strong>
+                  </span>
+                </div>
+                <a
+                  href={QUIZ_URL}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-violet-300 hover:text-white transition-colors"
+                >
+                  <RotateCcw size={12} />
+                  <span>Retake Quiz</span>
+                </a>
+              </div>
+            )}
             
             <div className="flex flex-col md:flex-row items-center justify-between gap-4 p-6 bg-[#111127] border border-white/10 rounded-3xl">
               <p className="text-gray-300 font-medium">Need focus sprint or vagus reset?</p>
@@ -531,35 +644,53 @@ export default function Home() {
             
             <div className="bg-[#111127] border border-white/10 rounded-3xl p-6 mb-6">
                <div className="space-y-6">
-                  {profile?.dailyPlan?.morning && profile.dailyPlan.morning.length > 0 && (
+                  {activePlan?.morning && activePlan.morning.length > 0 && (
                     <div>
                       <h4 className="text-violet-400 font-bold text-xs uppercase tracking-wider mb-3">Morning</h4>
-                      {profile.dailyPlan.morning.map((task, i) => (
-                        <div key={task.id} onClick={() => toggleTaskComplete(task.id, !task.completed)} className={`flex items-center gap-3 cursor-pointer hover:opacity-80 transition-opacity ${i < profile.dailyPlan!.morning.length - 1 ? ' border-b border-white/5 mb-4' : ''}`}>
-                          <span className="text-2xl">{task.completed ? '✅' : '☀️'}</span>
-                          <span className={`font-bold text-lg ${task.completed ? 'text-gray-500 line-through' : 'text-white'}`}>{task.title}</span>
+                      {activePlan.morning.map((task, i) => (
+                        <div key={task.id} onClick={() => handleToggleHomeTask(task.id, !task.completed)} className={`flex items-start gap-3 cursor-pointer hover:opacity-85 transition-opacity pb-4 ${i < activePlan.morning.length - 1 ? 'border-b border-white/5 mb-4' : ''}`}>
+                          <span className="text-2xl shrink-0">{task.completed ? '✅' : '☀️'}</span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className={`font-bold text-base sm:text-lg ${task.completed ? 'text-gray-500 line-through' : 'text-white'}`}>{task.title}</span>
+                              {task.time && <span className="text-[11px] font-mono text-violet-300/80 shrink-0">{task.time}</span>}
+                            </div>
+                            {task.desc && <p className="text-xs text-gray-400 mt-0.5 leading-relaxed">{task.desc}</p>}
+                          </div>
                         </div>
                       ))}
                     </div>
                   )}
-                  {profile?.dailyPlan?.afternoon && profile.dailyPlan.afternoon.length > 0 && (
+                  {activePlan?.afternoon && activePlan.afternoon.length > 0 && (
                     <div>
                       <h4 className="text-teal-400 font-bold text-xs uppercase tracking-wider mb-3">Afternoon</h4>
-                      {profile.dailyPlan.afternoon.map((task, i) => (
-                        <div key={task.id} onClick={() => toggleTaskComplete(task.id, !task.completed)} className={`flex items-center gap-3 cursor-pointer hover:opacity-80 transition-opacity ${i < profile.dailyPlan!.afternoon.length - 1 ? ' border-b border-white/5 mb-4' : ''}`}>
-                          <span className="text-2xl">{task.completed ? '✅' : '⚡'}</span>
-                          <span className={`font-bold text-lg ${task.completed ? 'text-gray-500 line-through' : 'text-white'}`}>{task.title}</span>
+                      {activePlan.afternoon.map((task, i) => (
+                        <div key={task.id} onClick={() => handleToggleHomeTask(task.id, !task.completed)} className={`flex items-start gap-3 cursor-pointer hover:opacity-85 transition-opacity pb-4 ${i < activePlan.afternoon.length - 1 ? 'border-b border-white/5 mb-4' : ''}`}>
+                          <span className="text-2xl shrink-0">{task.completed ? '✅' : '⚡'}</span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className={`font-bold text-base sm:text-lg ${task.completed ? 'text-gray-500 line-through' : 'text-white'}`}>{task.title}</span>
+                              {task.time && <span className="text-[11px] font-mono text-teal-300/80 shrink-0">{task.time}</span>}
+                            </div>
+                            {task.desc && <p className="text-xs text-gray-400 mt-0.5 leading-relaxed">{task.desc}</p>}
+                          </div>
                         </div>
                       ))}
                     </div>
                   )}
-                  {profile?.dailyPlan?.evening && profile.dailyPlan.evening.length > 0 && (
+                  {activePlan?.evening && activePlan.evening.length > 0 && (
                     <div>
                       <h4 className="text-orange-400 font-bold text-xs uppercase tracking-wider mb-3">Evening</h4>
-                      {profile.dailyPlan.evening.map((task, i) => (
-                        <div key={task.id} onClick={() => toggleTaskComplete(task.id, !task.completed)} className={`flex items-center gap-3 cursor-pointer hover:opacity-80 transition-opacity ${i < profile.dailyPlan!.evening.length - 1 ? ' border-b border-white/5 mb-4' : ''}`}>
-                          <span className="text-2xl">{task.completed ? '✅' : '🌙'}</span>
-                          <span className={`font-bold text-lg ${task.completed ? 'text-gray-500 line-through' : 'text-white'}`}>{task.title}</span>
+                      {activePlan.evening.map((task, i) => (
+                        <div key={task.id} onClick={() => handleToggleHomeTask(task.id, !task.completed)} className={`flex items-start gap-3 cursor-pointer hover:opacity-85 transition-opacity pb-4 ${i < activePlan.evening.length - 1 ? 'border-b border-white/5 mb-4' : ''}`}>
+                          <span className="text-2xl shrink-0">{task.completed ? '✅' : '🌙'}</span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className={`font-bold text-base sm:text-lg ${task.completed ? 'text-gray-500 line-through' : 'text-white'}`}>{task.title}</span>
+                              {task.time && <span className="text-[11px] font-mono text-orange-300/80 shrink-0">{task.time}</span>}
+                            </div>
+                            {task.desc && <p className="text-xs text-gray-400 mt-0.5 leading-relaxed">{task.desc}</p>}
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -573,6 +704,16 @@ export default function Home() {
             >
               VIEW TODAY&apos;S PLAN
             </button>
+
+            {(!user || user.isAnonymous) && (
+              <button
+                onClick={() => router.push('/login')}
+                className="w-full mt-3 py-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 hover:text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+              >
+                <LogIn size={14} />
+                <span>Sign in to sync this routine across devices</span>
+              </button>
+            )}
           </div>
 
           <div className="w-full h-px bg-gradient-to-r from-transparent via-white/10 to-transparent my-10" />

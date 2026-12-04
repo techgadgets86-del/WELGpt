@@ -2,15 +2,24 @@
 
 import { useAuth } from "@/lib/AuthContext";
 import { useRouter, usePathname } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Loader2, ShieldAlert } from "lucide-react";
 import { isOfficialAdminEmail } from "@/lib/adminAuth";
+import { QUIZ_COMPLETED_KEY, QUIZ_URL } from "@/lib/quizRoutineBuilder";
 import Link from "next/link";
 
+function hasReturningQuizAccess(): boolean {
+  if (typeof window === "undefined") return false;
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("quiz") === "done") return true;
+  return localStorage.getItem(QUIZ_COMPLETED_KEY) === "1";
+}
+
 export default function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { user, loading } = useAuth();
+  const { user, profile, loading, profileLoaded } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
+  const [redirectingToQuiz, setRedirectingToQuiz] = useState(false);
 
   const isPublicRoute = (path: string) =>
     path === "/login" ||
@@ -25,28 +34,59 @@ export default function ProtectedRoute({ children }: { children: React.ReactNode
 
   const isUserAdmin = isOfficialAdminEmail(user?.email);
 
+  const hasUsedApp = Boolean(
+    profile?.dailyPlan?.date ||
+      (profile?.recentActivity && profile.recentActivity.length > 0) ||
+      (profile?.xp && profile.xp > 0) ||
+      (profile?.goals && profile.goals.length > 0)
+  );
+
   useEffect(() => {
-    if (!loading) {
-      if (isAdminRoute(pathname)) {
-        if (!user) {
-          router.push(`/login?redirect=${encodeURIComponent(pathname)}`);
-        } else if (!isUserAdmin) {
-          router.push("/dashboard");
-        }
-      } else if (!user && !isPublicRoute(pathname)) {
-        const redirectSuffix = pathname && pathname !== "/" ? `?redirect=${encodeURIComponent(pathname)}` : "";
-        router.push(`/login${redirectSuffix}`);
+    if (loading) return;
+
+    if (isAdminRoute(pathname)) {
+      if (!user) {
+        router.push(`/login?redirect=${encodeURIComponent(pathname)}`);
+      } else if (!isUserAdmin) {
+        router.push("/dashboard");
       }
-      // Note: Do NOT redirect away from /login here; LoginPage handles safe post-login redirects
-      // and allows anonymous guests or users switching to company admin accounts to use /login.
+      return;
     }
-  }, [user, loading, router, pathname, isUserAdmin]);
+
+    if (pathname === "/") {
+      if (hasReturningQuizAccess()) {
+        setRedirectingToQuiz(false);
+        return;
+      }
+
+      if (!user) {
+        setRedirectingToQuiz(true);
+        window.location.replace(QUIZ_URL);
+        return;
+      }
+
+      if (profileLoaded && !hasUsedApp) {
+        setRedirectingToQuiz(true);
+        window.location.replace(QUIZ_URL);
+        return;
+      }
+      return;
+    }
+
+    if (!user && !isPublicRoute(pathname)) {
+      const redirectSuffix = pathname ? `?redirect=${encodeURIComponent(pathname)}` : "";
+      router.push(`/login${redirectSuffix}`);
+    }
+  }, [user, loading, profileLoaded, hasUsedApp, router, pathname, isUserAdmin]);
 
   // Loading state
-  if (loading) {
+  if (loading || redirectingToQuiz) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#0a0a1a]">
+      <div className="min-h-screen flex flex-col items-center justify-center bg-[#0a0a1a] gap-3">
         <Loader2 className="w-8 h-8 text-violet-500 animate-spin" />
+        {redirectingToQuiz && (
+          <p className="text-xs text-gray-400 tracking-wide">Opening your 2-minute focus quiz...</p>
+        )}
       </div>
     );
   }
@@ -77,6 +117,21 @@ export default function ProtectedRoute({ children }: { children: React.ReactNode
               Return to App
             </Link>
           </div>
+        </div>
+      );
+    }
+    return <>{children}</>;
+  }
+
+  // Allow home route immediately when returning from quiz or already completed quiz
+  if (pathname === "/") {
+    if (hasReturningQuizAccess()) {
+      return <>{children}</>;
+    }
+    if (!user || !profileLoaded || !hasUsedApp) {
+      return (
+        <div className="min-h-screen flex items-center justify-center bg-[#0a0a1a]">
+          <Loader2 className="w-8 h-8 text-violet-500 animate-spin" />
         </div>
       );
     }

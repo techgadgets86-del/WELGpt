@@ -50,6 +50,7 @@ export interface AuthContextType {
   user: User | null;
   profile: UserProfile | null;
   loading: boolean;
+  profileLoaded: boolean;
   addXP: (amount: number) => Promise<void>;
   updateUserData: (data: Partial<UserProfile>) => Promise<void>;
   logActivity: (activity: string) => Promise<void>;
@@ -62,6 +63,7 @@ const AuthContext = createContext<AuthContextType>({
   user: null,
   profile: null,
   loading: true,
+  profileLoaded: false,
   addXP: async () => {},
   updateUserData: async () => {},
   logActivity: async () => {},
@@ -74,6 +76,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
+  const [profileLoaded, setProfileLoaded] = useState(false);
   const [showGuestModal, setShowGuestModal] = useState(false);
 
   useEffect(() => {
@@ -89,6 +92,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       }
 
       if (currentUser) {
+        setProfileLoaded(false);
         const backupKey = `welgpt_full_backup_${currentUser.uid}`;
         // Subscribe to user profile
         const userRef = doc(db, 'users', currentUser.uid);
@@ -188,10 +192,12 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
                 nutritionPlan: mergedInit.nutritionPlan || undefined 
               });
             }
+            setProfileLoaded(true);
             setLoading(false);
           },
           (error) => {
             console.warn('[AuthContext] Firestore profile snapshot error:', error);
+            setProfileLoaded(true);
             setLoading(false);
           }
         );
@@ -199,12 +205,14 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       } else {
         // User is fully signed out.
         setProfile(null);
+        setProfileLoaded(true);
         setLoading(false);
       }
     });
 
     // Failsafe: never block UI on infinite spinner if Firebase Auth is delayed or blocked
     const failsafeTimer = setTimeout(() => {
+      setProfileLoaded(true);
       setLoading(false);
     }, 2500);
 
@@ -314,7 +322,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user, profile, loading, addXP, updateUserData, logActivity, toggleTaskComplete, showGuestModal, setShowGuestModal }}>
+    <AuthContext.Provider value={{ user, profile, loading, profileLoaded, addXP, updateUserData, logActivity, toggleTaskComplete, showGuestModal, setShowGuestModal }}>
       {children}
     </AuthContext.Provider>
   );
