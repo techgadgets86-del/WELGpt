@@ -1,9 +1,13 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState } from 'react';
-import { onAuthStateChanged, User, signInAnonymously } from 'firebase/auth';
-import { doc, onSnapshot, setDoc, updateDoc, getDoc, increment } from 'firebase/firestore';
+import { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
+import { onAuthStateChanged, User } from 'firebase/auth';
+import { doc, onSnapshot, setDoc, increment } from 'firebase/firestore';
 import { auth, db } from './firebase';
+
+function sanitizeForFirestore<T>(obj: T): T {
+  return JSON.parse(JSON.stringify(obj)) as T;
+}
 
 export interface RoutineTask {
   id: string;
@@ -78,6 +82,13 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const [loading, setLoading] = useState(true);
   const [profileLoaded, setProfileLoaded] = useState(false);
   const [showGuestModal, setShowGuestModal] = useState(false);
+  const userRefLatest = useRef<User | null>(null);
+  const profileRefLatest = useRef<UserProfile | null>(null);
+
+  useEffect(() => {
+    userRefLatest.current = user;
+    profileRefLatest.current = profile;
+  }, [user, profile]);
 
   useEffect(() => {
     let unsubProfile: (() => void) | undefined;
@@ -223,103 +234,108 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     };
   }, []);
 
-  const addXP = async (amount: number) => {
-    if (!user || !profile) return;
-    
+  const addXP = useCallback(async (amount: number) => {
+    const activeUser = userRefLatest.current;
+    const activeProfile = profileRefLatest.current;
+    if (!activeUser || !activeProfile) return;
+
     const today = new Date().toISOString().split('T')[0];
-    const userRef = doc(db, 'users', user.uid);
-    
-    let newStreak = profile.streak;
-    if (profile.lastActiveDate !== today) {
-       // First action of the day
-       const lastDate = profile.lastActiveDate ? new Date(profile.lastActiveDate) : null;
-       const currentDate = new Date(today);
-       
-       if (lastDate) {
-         const diffTime = Math.abs(currentDate.getTime() - lastDate.getTime());
-         const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-         if (diffDays === 1) {
-           newStreak += 1;
-         } else if (diffDays > 1) {
-           newStreak = 1;
-         }
-       } else {
-         newStreak = 1;
-       }
+    const userRef = doc(db, 'users', activeUser.uid);
+
+    let newStreak = activeProfile.streak;
+    if (activeProfile.lastActiveDate !== today) {
+      const lastDate = activeProfile.lastActiveDate ? new Date(activeProfile.lastActiveDate) : null;
+      const currentDate = new Date(today);
+
+      if (lastDate) {
+        const diffTime = Math.abs(currentDate.getTime() - lastDate.getTime());
+        const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+        if (diffDays === 1) {
+          newStreak += 1;
+        } else if (diffDays > 1) {
+          newStreak = 1;
+        }
+      } else {
+        newStreak = 1;
+      }
     }
-    
+
     try {
       await setDoc(userRef, {
         xp: increment(amount),
         streak: newStreak,
         lastActiveDate: today
       }, { merge: true });
-    } catch(e) {}
-  };
+    } catch {}
+  }, []);
 
-  const updateUserData = async (data: Partial<UserProfile>) => {
-    if (!user) return;
-    const userRef = doc(db, 'users', user.uid);
-    const backupKey = `welgpt_full_backup_${user.uid}`;
+  const updateUserData = useCallback(async (data: Partial<UserProfile>) => {
+    const activeUser = userRefLatest.current;
+    if (!activeUser) return;
+    const cleanData = sanitizeForFirestore(data);
+    const userRef = doc(db, 'users', activeUser.uid);
+    const backupKey = `welgpt_full_backup_${activeUser.uid}`;
     // UID-scoped failsafe backup (prevents cross-account data leaks)
     try {
       const existingBackupStr = localStorage.getItem(backupKey);
       const existingBackup = existingBackupStr ? JSON.parse(existingBackupStr) : {};
-      const newBackup = { ...existingBackup, ...data };
+      const newBackup = { ...existingBackup, ...cleanData };
       localStorage.setItem(backupKey, JSON.stringify(newBackup));
-      
-      // Legacy keys for backward compatibility during transition
-      if (data.dailyPlan) localStorage.setItem('welgpt_backup_plan', JSON.stringify(data.dailyPlan));
-      if (data.coachMessage) localStorage.setItem('welgpt_backup_msg', data.coachMessage);
+
+      if (cleanData.dailyPlan) localStorage.setItem('welgpt_backup_plan', JSON.stringify(cleanData.dailyPlan));
+      if (cleanData.coachMessage) localStorage.setItem('welgpt_backup_msg', cleanData.coachMessage);
     } catch {}
 
     try {
-      await setDoc(userRef, data, { merge: true });
+      await setDoc(userRef, cleanData, { merge: true });
     } catch (e) {
       console.error("Firestore write failed, but local backup succeeded:", e);
     }
-  };
+  }, []);
 
-  const logActivity = async (activity: string) => {
-    if (!user || !profile) return;
-    const userRef = doc(db, 'users', user.uid);
-    const newActivity = [activity, ...(profile.recentActivity || [])].slice(0, 10); // keep last 10
-    try { await setDoc(userRef, { recentActivity: newActivity }, { merge: true }); } catch(e) {}
-  };
+  const logActivity = useCallback(async (activity: string) => {
+    const activeUser = userRefLatest.current;
+    const activeProfile = profileRefLatest.current;
+    if (!activeUser || !activeProfile) return;
+    const userRef = doc(db, 'users', activeUser.uid);
+    const newActivity = [activity, ...(activeProfile.recentActivity || [])].slice(0, 10);
+    try { await setDoc(userRef, { recentActivity: newActivity }, { merge: true }); } catch {}
+  }, []);
 
-  const toggleTaskComplete = async (taskId: string, completed: boolean) => {
-    if (!user || !profile || !profile.dailyPlan) return;
-    
-    // Deep clone the daily plan
-    const newPlan = JSON.parse(JSON.stringify(profile.dailyPlan));
+  const toggleTaskComplete = useCallback(async (taskId: string, completed: boolean) => {
+    const activeUser = userRefLatest.current;
+    const activeProfile = profileRefLatest.current;
+    if (!activeUser || !activeProfile || !activeProfile.dailyPlan) return;
+
+    const newPlan = sanitizeForFirestore(activeProfile.dailyPlan);
     let found = false;
-    
-    ['morning', 'afternoon', 'evening'].forEach((timeOfDay) => {
-      newPlan[timeOfDay].forEach((task: RoutineTask) => {
+
+    (['morning', 'afternoon', 'evening'] as const).forEach((timeOfDay) => {
+      const list = newPlan[timeOfDay];
+      if (!Array.isArray(list)) return;
+      list.forEach((task: RoutineTask) => {
         if (task.id === taskId) {
           task.completed = completed;
           found = true;
         }
       });
     });
-    
+
     if (found) {
-      const userRef = doc(db, 'users', user.uid);
+      const userRef = doc(db, 'users', activeUser.uid);
       try {
         await setDoc(userRef, { dailyPlan: newPlan }, { merge: true });
-      } catch(e) {}
-      // Sync completion to local backup
+      } catch {}
       try {
         localStorage.setItem('welgpt_backup_plan', JSON.stringify(newPlan));
-      } catch(e) {}
-      
-      // Auto-log activity and grant XP if completed
+      } catch {}
+
       if (completed) {
         logActivity(`Completed daily task`);
         await addXP(25);
       }
     }
-  };
+  }, [addXP, logActivity]);
 
   return (
     <AuthContext.Provider value={{ user, profile, loading, profileLoaded, addXP, updateUserData, logActivity, toggleTaskComplete, showGuestModal, setShowGuestModal }}>

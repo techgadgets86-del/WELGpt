@@ -1,11 +1,13 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { X, Copy, Check, Gift, CheckCircle2 } from "lucide-react";
 import confetti from "canvas-confetti";
 import { useAuth } from "@/lib/AuthContext";
+
+const subscribeNoop = () => () => {};
 
 interface ReferralRewardModalProps {
   isOpen: boolean;
@@ -15,24 +17,20 @@ interface ReferralRewardModalProps {
 export default function ReferralRewardModal({ isOpen, onClose }: ReferralRewardModalProps) {
   const { user } = useAuth();
   const [copied, setCopied] = useState(false);
-  const [referralCount, setReferralCount] = useState(1);
-  const [mounted, setMounted] = useState(false);
+  const [referralCount, setReferralCount] = useState(() => {
+    if (typeof window === "undefined") return 1;
+    try {
+      const stored = localStorage.getItem("welgpt_referrals_completed");
+      const parsed = stored ? parseInt(stored, 10) : 1;
+      return Number.isFinite(parsed) && parsed >= 0 ? parsed : 1;
+    } catch {
+      return 1;
+    }
+  });
+  const mounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
 
   const referralCode = user?.uid ? user.uid.substring(0, 8).toUpperCase() : "FOCUS77";
   const shareUrl = `https://welgpt.space/quiz?ref=${referralCode}`;
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      const stored = localStorage.getItem("welgpt_referrals_completed");
-      if (stored) {
-        setReferralCount(parseInt(stored, 10));
-      }
-    }
-  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen || typeof document === "undefined") return;

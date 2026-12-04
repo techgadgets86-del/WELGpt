@@ -2,12 +2,14 @@
 
 import { motion, AnimatePresence } from "framer-motion";
 import { Check, X, Crown, Sparkles, Minus } from "lucide-react";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useAuth } from "@/lib/AuthContext";
 import { useRevenueCat } from "@/lib/useRevenueCat";
 import { getPaddle } from "@/lib/paddle/client";
 import { Paddle } from "@paddle/paddle-js";
+
+const subscribeNoop = () => () => {};
 
 interface PremiumModalProps {
   isOpen: boolean;
@@ -16,14 +18,10 @@ interface PremiumModalProps {
 
 export default function PremiumModal({ isOpen, onClose }: PremiumModalProps) {
   const [isProcessing, setIsProcessing] = useState(false);
-  const [mounted, setMounted] = useState(false);
+  const mounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
   const { user, updateUserData } = useAuth();
   const { purchasePackage, packages, restorePurchases } = useRevenueCat();
   const [paddle, setPaddle] = useState<Paddle>();
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
 
   useEffect(() => {
     // Only init Paddle on web

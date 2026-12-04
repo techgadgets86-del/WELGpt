@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useAuth, type RoutineTask } from "@/lib/AuthContext";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useSyncExternalStore } from "react";
 import PremiumModal from "@/components/PremiumModal";
 import { Brain, Loader2, Activity, Sparkles, RotateCcw, LogIn } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -16,6 +16,12 @@ import {
   QUIZ_URL,
   type QuizRoutineResult,
 } from "@/lib/quizRoutineBuilder";
+
+const subscribeNoop = () => () => {};
+function getGreetingSnapshot(): string {
+  const hour = new Date().getHours();
+  return hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+}
 
 export default function Home() {
   const { user, profile, profileLoaded, updateUserData, toggleTaskComplete, loading, setShowGuestModal } = useAuth();
@@ -48,7 +54,7 @@ export default function Home() {
     setOnboardingStep(1);
   };
 
-  // Ingest personalized quiz result from URL (?quiz=done...) or localStorage
+  // Ingest personalized quiz result from URL (?quiz=done...) or localStorage asynchronously to avoid cascading effect renders
   useEffect(() => {
     if (typeof window === "undefined") return;
     const payload = parseQuizParamsFromSearch(window.location.search);
@@ -56,17 +62,18 @@ export default function Home() {
       const built = buildRoutineFromQuiz(payload);
       freshQuizRef.current = true;
       persistedQuizRef.current = false;
-      setQuizResult(built);
-      setHasPlan(true);
       try {
         localStorage.setItem(QUIZ_COMPLETED_KEY, "1");
         localStorage.setItem(QUIZ_RESULT_KEY, JSON.stringify(built));
       } catch {}
-      // Strip query string so page refreshes preserve task completion state
       window.history.replaceState({}, "", "/");
       if (!auth.currentUser) {
         signInAnonymously(auth).catch(() => {});
       }
+      queueMicrotask(() => {
+        setQuizResult(built);
+        setHasPlan(true);
+      });
       return;
     }
 
@@ -75,7 +82,9 @@ export default function Home() {
       if (cached) {
         const parsed = JSON.parse(cached) as QuizRoutineResult;
         if (parsed?.dailyPlan?.date) {
-          setQuizResult(parsed);
+          queueMicrotask(() => {
+            setQuizResult(parsed);
+          });
         }
       }
     } catch {}
@@ -119,16 +128,26 @@ export default function Home() {
             previousPlan: profile.dailyPlan
           })
         }).then(res => res.json()).then(data => {
-          if (data.plan) {
-            data.plan.date = todayDate;
+          if (data?.plan) {
+            const normalizedPlan = {
+              date: todayDate,
+              morning: Array.isArray(data.plan.morning) ? data.plan.morning : [],
+              afternoon: Array.isArray(data.plan.afternoon) ? data.plan.afternoon : [],
+              evening: Array.isArray(data.plan.evening) ? data.plan.evening : [],
+            };
             updateUserData({
-              dailyPlan: data.plan,
+              dailyPlan: normalizedPlan,
               coachMessage: data.coachMessage || "Based on yesterday, I've adjusted today's plan."
             });
           } else {
             // Fail gracefully to prevent infinite loop
             updateUserData({
-              dailyPlan: { morning: [], afternoon: [], evening: [], ...profile.dailyPlan, date: todayDate },
+              dailyPlan: {
+                morning: Array.isArray(profile.dailyPlan?.morning) ? profile.dailyPlan.morning : [],
+                afternoon: Array.isArray(profile.dailyPlan?.afternoon) ? profile.dailyPlan.afternoon : [],
+                evening: Array.isArray(profile.dailyPlan?.evening) ? profile.dailyPlan.evening : [],
+                date: todayDate,
+              },
               coachMessage: "Kept your previous routine."
             });
           }
@@ -136,7 +155,12 @@ export default function Home() {
           console.error(err);
           // Fail gracefully on catch to prevent infinite loop
           updateUserData({
-            dailyPlan: { morning: [], afternoon: [], evening: [], ...profile.dailyPlan, date: todayDate },
+            dailyPlan: {
+              morning: Array.isArray(profile.dailyPlan?.morning) ? profile.dailyPlan.morning : [],
+              afternoon: Array.isArray(profile.dailyPlan?.afternoon) ? profile.dailyPlan.afternoon : [],
+              evening: Array.isArray(profile.dailyPlan?.evening) ? profile.dailyPlan.evening : [],
+              date: todayDate,
+            },
             coachMessage: "Kept your previous routine."
           });
         })
@@ -245,9 +269,8 @@ export default function Home() {
   const goals = ["Better Sleep", "Less Stress", "Better Fitness", "Posture", "Nutrition", "Focus", "Better Habits"];
 
   
-  // Dynamic Greeting Logic
-  const hour = new Date().getHours();
-  const timeOfDay = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  // Dynamic Greeting Logic (hydration-safe)
+  const timeOfDay = useSyncExternalStore(subscribeNoop, getGreetingSnapshot, () => "Welcome");
   const firstName = user?.displayName ? user.displayName.split(' ')[0] : "";
   
   const activePlan = profile?.dailyPlan?.date ? profile.dailyPlan : quizResult?.dailyPlan || null;
@@ -260,9 +283,15 @@ export default function Home() {
     if (quizResult) {
       const updatedPlan = {
         ...quizResult.dailyPlan,
-        morning: quizResult.dailyPlan.morning.map((t) => (t.id === taskId ? { ...t, completed } : t)),
-        afternoon: quizResult.dailyPlan.afternoon.map((t) => (t.id === taskId ? { ...t, completed } : t)),
-        evening: quizResult.dailyPlan.evening.map((t) => (t.id === taskId ? { ...t, completed } : t)),
+        morning: Array.isArray(quizResult.dailyPlan.morning)
+          ? quizResult.dailyPlan.morning.map((t) => (t.id === taskId ? { ...t, completed } : t))
+          : [],
+        afternoon: Array.isArray(quizResult.dailyPlan.afternoon)
+          ? quizResult.dailyPlan.afternoon.map((t) => (t.id === taskId ? { ...t, completed } : t))
+          : [],
+        evening: Array.isArray(quizResult.dailyPlan.evening)
+          ? quizResult.dailyPlan.evening.map((t) => (t.id === taskId ? { ...t, completed } : t))
+          : [],
       };
       const updatedResult: QuizRoutineResult = { ...quizResult, dailyPlan: updatedPlan };
       setQuizResult(updatedResult);
@@ -278,7 +307,9 @@ export default function Home() {
     let total = 0;
     let completed = 0;
     (['morning', 'afternoon', 'evening'] as const).forEach((timeBlock) => {
-      activePlan[timeBlock]?.forEach((task: RoutineTask) => {
+      const blockList = activePlan[timeBlock];
+      if (!Array.isArray(blockList)) return;
+      blockList.forEach((task: RoutineTask) => {
         total++;
         if (task.completed) completed++;
       });

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Sparkles,
@@ -181,6 +181,10 @@ export default function AppQuizPage() {
   const [activeAudioTrack, setActiveAudioTrack] = useState<string | null>(null);
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
 
+  const oscillatorsRef = useRef<OscillatorNode[]>([]);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const stageTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+
   // Compute final diagnostic scores
   const totalScore = Object.values(answers).reduce((a, b) => a + b, 0);
   const maxPossible = QUESTIONS.length * 4;
@@ -195,18 +199,22 @@ export default function AppQuizPage() {
   const annualHoursLost = Math.round(500 + (normalizedSeverity / 100) * 850);
   const dailyFocusReclaimHours = (1.5 + (normalizedSeverity / 100) * 1.8).toFixed(1);
 
-  const qWeightsArray = QUESTIONS.map((q) => answers[q.id] || 2);
+  const qWeightsArray = useMemo(() => QUESTIONS.map((q) => answers[q.id] || 2), [answers]);
   const qWeights = qWeightsArray.join(",");
   const goalIdx = selectedOptionIndex[9] ?? 0;
 
-  const builtRoutine = buildRoutineFromQuiz({
-    age: attentionAge,
-    frag: dopamineFragmentationIndex,
-    reclaim: dailyFocusReclaimHours,
-    q: qWeightsArray,
-    goalIdx,
-    auditId,
-  });
+  const builtRoutine = useMemo(
+    () =>
+      buildRoutineFromQuiz({
+        age: attentionAge,
+        frag: dopamineFragmentationIndex,
+        reclaim: dailyFocusReclaimHours,
+        q: qWeightsArray,
+        goalIdx,
+        auditId,
+      }),
+    [attentionAge, dopamineFragmentationIndex, dailyFocusReclaimHours, qWeightsArray, goalIdx, auditId]
+  );
 
   const homeRoutineUrl = `/?quiz=done&age=${attentionAge}&frag=${dopamineFragmentationIndex}&reclaim=${dailyFocusReclaimHours}&q=${encodeURIComponent(
     qWeights
@@ -214,34 +222,47 @@ export default function AppQuizPage() {
     refCode ? `&ref=${encodeURIComponent(refCode)}` : ""
   }`;
 
-  // Capture referral parameter if present
+  const clearAudioResources = useCallback(() => {
+    oscillatorsRef.current.forEach((osc) => {
+      try {
+        osc.stop();
+        osc.disconnect();
+      } catch {}
+    });
+    oscillatorsRef.current = [];
+    if (audioCtxRef.current) {
+      try {
+        audioCtxRef.current.close().catch(() => {});
+      } catch {}
+      audioCtxRef.current = null;
+    }
+  }, []);
+
+  const clearStageTimers = useCallback(() => {
+    stageTimersRef.current.forEach((t) => clearTimeout(t));
+    stageTimersRef.current = [];
+  }, []);
+
+  // Capture referral parameter safely on mount and clean up audio/timers on unmount
   useEffect(() => {
     if (typeof window !== "undefined") {
-      setAuditId(Math.random().toString(36).substring(2, 7).toUpperCase());
-      const urlParams = new URLSearchParams(window.location.search);
-      const ref = urlParams.get("ref") || localStorage.getItem("welgpt_ref");
-      if (ref) {
-        setRefCode(ref);
-        localStorage.setItem("welgpt_ref", ref);
-      }
+      try {
+        const urlParams = new URLSearchParams(window.location.search);
+        const ref = urlParams.get("ref") || localStorage.getItem("welgpt_ref");
+        if (ref) {
+          localStorage.setItem("welgpt_ref", ref);
+          queueMicrotask(() => setRefCode(ref));
+        }
+      } catch {}
     }
 
     return () => {
-      if (
-        typeof window !== "undefined" &&
-        (window as unknown as { __welgpt_oscillators?: OscillatorNode[] }).__welgpt_oscillators
-      ) {
-        (window as unknown as { __welgpt_oscillators?: OscillatorNode[] }).__welgpt_oscillators?.forEach((osc) => {
-          try {
-            osc.stop();
-            osc.disconnect();
-          } catch {}
-        });
-      }
+      clearAudioResources();
+      clearStageTimers();
     };
-  }, []);
+  }, [clearAudioResources, clearStageTimers]);
 
-  // Persist generated routine as soon as the quiz result is computed
+  // Persist generated routine once when result screen becomes visible
   useEffect(() => {
     if (!showResult || typeof window === "undefined") return;
     try {
@@ -250,22 +271,11 @@ export default function AppQuizPage() {
     } catch {}
   }, [showResult, builtRoutine]);
 
-  const stopAudio = () => {
-    if (
-      typeof window !== "undefined" &&
-      (window as unknown as { __welgpt_oscillators?: OscillatorNode[] }).__welgpt_oscillators
-    ) {
-      (window as unknown as { __welgpt_oscillators?: OscillatorNode[] }).__welgpt_oscillators?.forEach((osc) => {
-        try {
-          osc.stop();
-          osc.disconnect();
-        } catch {}
-      });
-      (window as unknown as { __welgpt_oscillators?: OscillatorNode[] }).__welgpt_oscillators = [];
-    }
+  const stopAudio = useCallback(() => {
+    clearAudioResources();
     setIsPlayingAudio(false);
     setActiveAudioTrack(null);
-  };
+  }, [clearAudioResources]);
 
   const playBinauralTone = (trackKey: string, freqL: number, freqR: number) => {
     if (activeAudioTrack === trackKey && isPlayingAudio) {
@@ -279,6 +289,7 @@ export default function AppQuizPage() {
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx();
+      audioCtxRef.current = ctx;
 
       const masterGain = ctx.createGain();
       masterGain.gain.setValueAtTime(0.01, ctx.currentTime);
@@ -314,7 +325,7 @@ export default function AppQuizPage() {
       oscL.start();
       oscR.start();
 
-      (window as unknown as { __welgpt_oscillators?: OscillatorNode[] }).__welgpt_oscillators = [oscL, oscR];
+      oscillatorsRef.current = [oscL, oscR];
       setActiveAudioTrack(trackKey);
       setIsPlayingAudio(true);
     } catch (err) {
@@ -415,6 +426,7 @@ export default function AppQuizPage() {
   };
 
   const runProcessingStages = () => {
+    clearStageTimers();
     const stages = [
       "Analyzing baseline digital stimulation exposure...",
       "Calculating dopamine receptor down-regulation index...",
@@ -423,15 +435,18 @@ export default function AppQuizPage() {
     ];
 
     stages.forEach((_, idx) => {
-      setTimeout(() => {
+      const t = setTimeout(() => {
         setProcessingStage(idx);
         if (idx === stages.length - 1) {
-          setTimeout(() => {
+          const doneTimer = setTimeout(() => {
+            setAuditId(Math.random().toString(36).substring(2, 7).toUpperCase());
             setIsProcessing(false);
             setShowResult(true);
           }, 900);
+          stageTimersRef.current.push(doneTimer);
         }
       }, (idx + 1) * 750);
+      stageTimersRef.current.push(t);
     });
   };
 
@@ -838,6 +853,8 @@ Take the free 2-minute diagnostic audit: https://app.welgpt.space/quiz`;
             <div className="text-center pt-2">
               <button
                 onClick={() => {
+                  clearStageTimers();
+                  stopAudio();
                   setAnswers({});
                   setSelectedOptionIndex({});
                   setCurrentStep(0);
