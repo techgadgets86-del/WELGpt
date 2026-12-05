@@ -15,6 +15,7 @@ import NotificationSystem from "./NotificationSystem";
 import NotificationBell from "./NotificationBell";
 import ReferralRewardModal from "./ReferralRewardModal";
 import { usePushNotifications } from "@/lib/usePushNotifications";
+import { OfflineBanner } from "./OfflineBanner";
 
 // 🌊 Smooth UI: Physical Spring Transitions
 const springTransition = {
@@ -85,7 +86,14 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   }
 
   if (pathname === "/quiz") {
-    return <main className="h-full overflow-y-auto bg-[#070714] text-white">{children}</main>;
+    return (
+      <main className="h-full overflow-y-auto bg-[#070714] text-white">
+        <div className="px-3.5 pt-2">
+          <OfflineBanner />
+        </div>
+        {children}
+      </main>
+    );
   }
 
   return (
@@ -306,6 +314,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           ? "px-2.5 sm:px-6 md:px-6 lg:px-10 pt-1 sm:pt-4 pb-[calc(4.8rem+env(safe-area-inset-bottom))] md:pb-6"
           : "px-3.5 sm:px-6 md:px-6 lg:px-10 pt-3 sm:pt-6 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-8"
       } pl-[calc(0.75rem+env(safe-area-inset-left))] pr-[calc(0.75rem+env(safe-area-inset-right))]`}>        
+        <OfflineBanner />
         {children}
       </main>
 

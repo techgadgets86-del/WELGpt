@@ -21,8 +21,8 @@ export function usePushNotifications() {
       registerServiceWorker().then((reg) => {
         if (!reg || !isMounted) return;
 
-        // If permission was already granted, ensure Web Push is synced
-        if (getPermissionStatus() === 'granted' && user && !user.isAnonymous) {
+        // If permission was already granted, ensure Web Push is synced (including Day-1 guest users)
+        if (getPermissionStatus() === 'granted' && user) {
           subscribeToWebPush(user.uid).catch((err) => {
             console.warn('[WebPush Auto-Sync] Skipped:', err);
           });
@@ -35,7 +35,7 @@ export function usePushNotifications() {
     }
 
     // 2. Native iOS/Android via Capacitor
-    if (!user || user.isAnonymous) return;
+    if (!user) return;
 
     const initNativePush = async () => {
       try {

@@ -85,7 +85,10 @@ export function isStandalonePWA(): boolean {
  */
 export function isIOS(): boolean {
   if (typeof window === 'undefined') return false;
-  return /iPad|iPhone|iPod/.test(navigator.userAgent) && !(window as unknown as { MSStream?: unknown }).MSStream;
+  const ua = navigator.userAgent || '';
+  const isClassicIOS = /iPad|iPhone|iPod/.test(ua);
+  const isModernIPadOS = navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+  return (isClassicIOS || isModernIPadOS) && !(window as unknown as { MSStream?: unknown }).MSStream;
 }
 
 /**
@@ -149,18 +152,128 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
   }
 }
 
+function parseHourMinute(timeStr: string, fallbackHour: number, fallbackMinute: number): { hour: number; minute: number } {
+  const [hRaw, mRaw] = (timeStr || '').split(':');
+  const h = Number(hRaw);
+  const m = Number(mRaw);
+  return {
+    hour: Number.isInteger(h) && h >= 0 && h <= 23 ? h : fallbackHour,
+    minute: Number.isInteger(m) && m >= 0 && m <= 59 ? m : fallbackMinute,
+  };
+}
+
 /**
- * Subscribe user device to Web Push
+ * Schedule repeating local lock-screen reminders on native iOS/Android
+ * so alerts fire daily even when the app is completely terminated.
+ */
+export async function scheduleNativeLocalProtocolReminders(prefs: NotificationPreferences): Promise<void> {
+  if (typeof window === 'undefined' || !Capacitor.isNativePlatform()) return;
+  try {
+    const { LocalNotifications } = await import('@capacitor/local-notifications');
+    const perm = await LocalNotifications.requestPermissions();
+    if (perm.display !== 'granted') return;
+
+    await LocalNotifications.cancel({
+      notifications: [{ id: 1001 }, { id: 1002 }, { id: 1003 }, { id: 1004 }],
+    }).catch(() => null);
+
+    if (!prefs.lockScreenEnabled) return;
+
+    const notifications: Array<{
+      id: number;
+      title: string;
+      body: string;
+      schedule: { on: { hour: number; minute: number }; allowWhileIdle: boolean };
+      extra: { url: string };
+    }> = [];
+
+    if (prefs.morningAlert) {
+      const morning = parseHourMinute(prefs.morningTime, 7, 30);
+      notifications.push({
+        id: 1001,
+        title: 'WelBuddy • Morning Protocol Ready',
+        body: 'Start your morning routine to lock in cognitive clarity.',
+        schedule: { on: morning, allowWhileIdle: true },
+        extra: { url: '/routine' },
+      });
+    }
+
+    if (prefs.middayFocus) {
+      const midday = parseHourMinute(prefs.middayTime, 13, 0);
+      notifications.push({
+        id: 1002,
+        title: 'WelBuddy • Midday Focus Sprint',
+        body: 'Protect your deep-work block before distraction creeps in.',
+        schedule: { on: midday, allowWhileIdle: true },
+        extra: { url: '/coach?tab=tasks' },
+      });
+    }
+
+    if (prefs.eveningDownregulation) {
+      const evening = parseHourMinute(prefs.eveningTime, 21, 30);
+      notifications.push({
+        id: 1003,
+        title: 'WelBuddy • Evening Downregulation',
+        body: 'Complete your vagus unwind protocol for restorative sleep.',
+        schedule: { on: evening, allowWhileIdle: true },
+        extra: { url: '/coach?tab=vagus' },
+      });
+    }
+
+    if (prefs.hydrationNudges) {
+      notifications.push({
+        id: 1004,
+        title: 'WelBuddy • Hydration & NS Reset',
+        body: 'Take 60 seconds to hydrate and reset your nervous system.',
+        schedule: { on: { hour: 15, minute: 30 }, allowWhileIdle: true },
+        extra: { url: '/routine' },
+      });
+    }
+
+    if (notifications.length > 0) {
+      await LocalNotifications.schedule({ notifications });
+    }
+  } catch (err) {
+    console.warn('[WelBuddy Notifications] Native local reminder scheduling skipped:', err);
+  }
+}
+
+/**
+ * Subscribe user device to Web Push (Safari 16.4+ iOS/iPadOS APNs + Android/Desktop) or Native Capacitor
  */
 export async function subscribeToWebPush(userId?: string): Promise<{ success: boolean; subscription?: PushSubscription; error?: string }> {
+  // Native iOS / Android app path
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const perm = await requestNotificationPermission();
+      if (perm !== 'granted') {
+        return { success: false, error: 'System notification permission was not granted.' };
+      }
+      await scheduleNativeLocalProtocolReminders(getNotificationPreferences());
+      return { success: true };
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Native notification setup failed';
+      return { success: false, error: msg };
+    }
+  }
+
+  // Apple iOS/iPadOS Safari only delivers Web Push (APNs) when added to Home Screen
+  if (isIOS() && !isStandalonePWA()) {
+    return {
+      success: false,
+      error: 'On iPhone/iPad Safari, tap Share -> Add to Home Screen, open WelBuddy from your Home Screen, and tap Enable for background lock-screen alerts.',
+    };
+  }
+
   if (!isPushManagerSupported()) {
-    return { success: false, error: 'Web Push is not supported in this browser environment' };
+    return { success: false, error: 'Web Push is not supported in this browser environment.' };
   }
 
   try {
-    const perm = await requestNotificationPermission();
+    // Request permission immediately so Safari/iOS preserves the user gesture token
+    const perm = getPermissionStatus() === 'granted' ? 'granted' : await requestNotificationPermission();
     if (perm !== 'granted') {
-      return { success: false, error: 'Notification permission was not granted by user' };
+      return { success: false, error: 'Notification permission was not granted.' };
     }
 
     const reg = await registerServiceWorker();
@@ -175,15 +288,29 @@ export async function subscribeToWebPush(userId?: string): Promise<{ success: bo
       const appServerKey = urlBase64ToUint8Array(VAPID_PUBLIC_KEY);
       sub = await reg.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: appServerKey as any,
+        applicationServerKey: appServerKey as BufferSource,
       });
     }
 
     // Persist subscription locally
     const subJson = sub.toJSON();
     if (typeof window !== 'undefined') {
-      localStorage.setItem(STORAGE_KEY_SUB, JSON.stringify(subJson));
+      try {
+        localStorage.setItem(STORAGE_KEY_SUB, JSON.stringify(subJson));
+      } catch {
+        // Ignore storage quota / private mode failures
+      }
     }
+
+    const platform = isStandalonePWA()
+      ? isIOS()
+        ? 'ios_pwa_apns'
+        : 'pwa'
+      : isIOS()
+        ? 'ios_web'
+        : isAndroid()
+          ? 'android_web'
+          : 'desktop_web';
 
     // Send subscription to server
     try {
@@ -193,7 +320,7 @@ export async function subscribeToWebPush(userId?: string): Promise<{ success: bo
         body: JSON.stringify({
           subscription: subJson,
           userId: userId || 'anonymous',
-          platform: isStandalonePWA() ? 'pwa' : isIOS() ? 'ios_web' : isAndroid() ? 'android_web' : 'desktop_web',
+          platform,
           userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
           preferences: getNotificationPreferences(),
         }),
@@ -243,8 +370,13 @@ export function saveNotificationPreferences(prefs: Partial<NotificationPreferenc
   const current = getNotificationPreferences();
   const updated = { ...current, ...prefs };
   if (typeof window !== 'undefined') {
-    localStorage.setItem(STORAGE_KEY_PREFS, JSON.stringify(updated));
+    try {
+      localStorage.setItem(STORAGE_KEY_PREFS, JSON.stringify(updated));
+    } catch {
+      // Ignore storage quota / private mode failures
+    }
     window.dispatchEvent(new CustomEvent('welbuddy_notification_prefs_updated', { detail: updated }));
+    scheduleNativeLocalProtocolReminders(updated).catch(() => null);
   }
   return updated;
 }

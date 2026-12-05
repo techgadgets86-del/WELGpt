@@ -750,7 +750,7 @@ Take the free 2-minute diagnostic audit: https://app.welgpt.space/quiz`;
                   onClick={() => router.replace(homeRoutineUrl)}
                   className="inline-flex items-center justify-center gap-3 w-full sm:w-auto px-10 py-4 rounded-full bg-white hover:bg-slate-100 text-black font-extrabold text-sm uppercase tracking-wider transition-all duration-300 shadow-xl hover:scale-105 active:scale-95 group"
                 >
-                  <span>Open My Personalized Routine</span>
+                  <span>Start My Routine Free</span>
                   <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
                 </button>
 

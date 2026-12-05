@@ -2,62 +2,152 @@
 // WelGPT / WelBuddy Advanced Service Worker (Lock-Screen & Background Push Engine)
 // ==============================================================================
 
-const CACHE_NAME = 'welbuddy-sw-v1';
+const CACHE_NAME = 'welbuddy-sw-v2';
+const PRECACHE_URLS = [
+  '/',
+  '/quiz',
+  '/routine',
+  '/manifest.json',
+  '/logo-icon.png',
+  '/logo-full.png',
+];
 
-// 1. Install Event: Skip waiting to activate immediately
+// 1. Install Event: Pre-cache core app shell & skip waiting
 self.addEventListener('install', (event) => {
-  self.skipWaiting();
-});
-
-// 2. Activate Event: Claim all clients immediately
-self.addEventListener('activate', (event) => {
   event.waitUntil(
-    clients.claim().then(() => {
-      console.log('[WelBuddy SW] Active and controlling clients');
-    })
+    caches
+      .open(CACHE_NAME)
+      .then((cache) =>
+        Promise.allSettled(
+          PRECACHE_URLS.map((url) =>
+            cache.add(new Request(url, { cache: 'reload' })).catch(() => null)
+          )
+        )
+      )
+      .then(() => self.skipWaiting())
   );
 });
 
-// 3. Push Event: Triggers when the phone is locked or app is closed
+// 2. Activate Event: Clean old caches and claim all clients immediately
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))
+        )
+      )
+      .then(() => self.clients.claim())
+      .then(() => {
+        console.log('[WelBuddy SW] Active and controlling clients (v2)');
+      })
+  );
+});
+
+// 2b. Offline-first / resilient fetch strategy (never intercepts /api/ or non-GET)
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  if (request.method !== 'GET') return;
+
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/_next/webpack-hmr')) {
+    return;
+  }
+
+  // Page navigations: Network-first with offline cache fallback
+  if (request.mode === 'navigate') {
+    event.respondWith(
+      fetch(request)
+        .then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => null);
+          }
+          return res;
+        })
+        .catch(async () => {
+          const cached = await caches.match(request);
+          if (cached) return cached;
+          const fallback = await caches.match('/');
+          return fallback || Response.error();
+        })
+    );
+    return;
+  }
+
+  // Static assets (_next/static, images, fonts, manifest): Stale-while-revalidate
+  const isStaticAsset =
+    url.pathname.startsWith('/_next/static/') ||
+    /\.(?:png|jpg|jpeg|svg|webp|ico|woff2?|css|js|json)$/i.test(url.pathname);
+
+  if (isStaticAsset) {
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        const networkPromise = fetch(request)
+          .then((res) => {
+            if (res && res.ok) {
+              const copy = res.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => null);
+            }
+            return res;
+          })
+          .catch(() => cached || Response.error());
+
+        return cached || networkPromise;
+      })
+    );
+  }
+});
+
+// 3. Push Event: Triggers when the phone is locked or app is closed (Apple APNs + Android FCM safe)
 self.addEventListener('push', (event) => {
   let data = {};
   if (event.data) {
     try {
       data = event.data.json();
-    } catch (e) {
+    } catch {
       data = { body: event.data.text() };
     }
   }
 
-  const title = data.title || 'WelBuddy AI • Health & Business Co-Pilot ⚡';
+  const title = data.title || 'WelBuddy AI • Health & Business Co-Pilot';
   const body = data.body || 'Your daily protocol is ready. Tap to align your nervous system and business focus.';
   const url = data.url || '/coach?tab=tasks';
   const tag = data.tag || 'welbuddy-alert-' + Date.now();
 
+  // Avoid passing undefined properties so Safari / APNs Web Push renders reliably
   const options = {
-    body: body,
+    body,
     icon: data.icon || '/logo-icon.png',
     badge: data.badge || '/logo-icon.png',
-    image: data.image || undefined,
-    tag: tag,
+    tag,
     renotify: true,
-    requireInteraction: true, // Crucial: Keeps notification persistent on lock screen
+    requireInteraction: true,
     silent: false,
     vibrate: [250, 100, 250, 100, 250],
     data: {
-      url: url,
+      url,
       timestamp: Date.now(),
-      ...data
+      ...data,
     },
     actions: [
-      { action: 'open_routine', title: 'Open Routine ⚡' },
-      { action: 'open_tasks', title: 'View Tasks 📋' },
-      { action: 'dismiss', title: 'Dismiss' }
-    ]
+      { action: 'open_routine', title: 'Open Routine' },
+      { action: 'open_tasks', title: 'View Tasks' },
+      { action: 'dismiss', title: 'Dismiss' },
+    ],
   };
 
+  if (data.image) {
+    options.image = data.image;
+  }
+
   event.waitUntil(
-    self.registration.showNotification(title, options)
+    Promise.allSettled([
+      self.registration.showNotification(title, options),
+      self.navigator?.setAppBadge ? self.navigator.setAppBadge(1) : Promise.resolve(),
+    ])
   );
 });
 
@@ -65,7 +155,12 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
 
+  const clearBadgePromise = self.navigator?.clearAppBadge
+    ? self.navigator.clearAppBadge().catch(() => null)
+    : Promise.resolve();
+
   if (event.action === 'dismiss') {
+    event.waitUntil(clearBadgePromise);
     return;
   }
 
@@ -77,21 +172,22 @@ self.addEventListener('notificationclick', (event) => {
   }
 
   event.waitUntil(
-    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
-      // If a window is already open, navigate and focus it
-      for (const client of clientList) {
-        if ('focus' in client) {
-          if ('navigate' in client) {
-            client.navigate(targetUrl);
+    Promise.all([
+      clearBadgePromise,
+      clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+        for (const client of clientList) {
+          if ('focus' in client) {
+            if ('navigate' in client) {
+              client.navigate(targetUrl);
+            }
+            return client.focus();
           }
-          return client.focus();
         }
-      }
-      // If no window is open, open a new one
-      if (clients.openWindow) {
-        return clients.openWindow(targetUrl);
-      }
-    })
+        if (clients.openWindow) {
+          return clients.openWindow(targetUrl);
+        }
+      }),
+    ])
   );
 });
 

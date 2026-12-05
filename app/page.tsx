@@ -4,8 +4,9 @@ import { useRouter } from "next/navigation";
 import { useAuth, type RoutineTask } from "@/lib/AuthContext";
 import { useState, useEffect, useRef, useSyncExternalStore } from "react";
 import PremiumModal from "@/components/PremiumModal";
-import { Brain, Loader2, Activity, Sparkles, RotateCcw, LogIn } from "lucide-react";
+import { Brain, Loader2, Activity, Sparkles, RotateCcw, LogIn, Bell, Check, X, Share } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
+import { useAdvancedNotifications } from "@/lib/useAdvancedNotifications";
 import { auth } from "@/lib/firebase";
 import { signInAnonymously } from "firebase/auth";
 import {
@@ -24,12 +25,32 @@ function getGreetingSnapshot(): string {
 }
 
 export default function Home() {
-  const { user, profile, profileLoaded, updateUserData, toggleTaskComplete, loading, setShowGuestModal } = useAuth();
+  const { user, profile, profileLoaded, updateUserData, toggleTaskComplete, loading } = useAuth();
+  const {
+    permission: notifPermission,
+    isSubscribed: notifSubscribed,
+    isPWA: notifIsPWA,
+    isIOS: notifIsIOS,
+    isSupported: notifSupported,
+    enableNotifications,
+    setIsModalOpen: setNotifModalOpen,
+  } = useAdvancedNotifications();
   const router = useRouter();
   const [showPremium, setShowPremium] = useState(false);
   const [quizResult, setQuizResult] = useState<QuizRoutineResult | null>(null);
   const freshQuizRef = useRef(false);
   const persistedQuizRef = useRef(false);
+  const rolloverCheckedDateRef = useRef<string | null>(null);
+  const [suggestedPlan, setSuggestedPlan] = useState<{
+    date: string;
+    morning: RoutineTask[];
+    afternoon: RoutineTask[];
+    evening: RoutineTask[];
+    coachMessage: string;
+  } | null>(null);
+  const [notifDismissed, setNotifDismissed] = useState(false);
+  const [notifStatusMsg, setNotifStatusMsg] = useState<string | null>(null);
+  const [isEnablingNotifs, setIsEnablingNotifs] = useState(false);
   
   // Selection state for goals
   
@@ -111,64 +132,105 @@ export default function Home() {
 
   const [isAdjustingPlan, setIsAdjustingPlan] = useState(false);
 
-  // Check for daily rollover
+  // Check for daily rollover: propose AI adaptation without silently overwriting the user's routine
   useEffect(() => {
-    if (profile?.dailyPlan && user && !isAdjustingPlan) {
-      const todayDate = new Date().toISOString().split('T')[0];
-      if (profile.dailyPlan.date !== todayDate) {
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        setIsAdjustingPlan(true);
-        // Call adjust endpoint
-        fetch('/api/plan-generate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'adjust_daily',
-            goals: profile.goals || [],
-            previousPlan: profile.dailyPlan
-          })
-        }).then(res => res.json()).then(data => {
-          if (data?.plan) {
-            const normalizedPlan = {
-              date: todayDate,
-              morning: Array.isArray(data.plan.morning) ? data.plan.morning : [],
-              afternoon: Array.isArray(data.plan.afternoon) ? data.plan.afternoon : [],
-              evening: Array.isArray(data.plan.evening) ? data.plan.evening : [],
-            };
-            updateUserData({
-              dailyPlan: normalizedPlan,
-              coachMessage: data.coachMessage || "Based on yesterday, I've adjusted today's plan."
-            });
-          } else {
-            // Fail gracefully to prevent infinite loop
-            updateUserData({
-              dailyPlan: {
-                morning: Array.isArray(profile.dailyPlan?.morning) ? profile.dailyPlan.morning : [],
-                afternoon: Array.isArray(profile.dailyPlan?.afternoon) ? profile.dailyPlan.afternoon : [],
-                evening: Array.isArray(profile.dailyPlan?.evening) ? profile.dailyPlan.evening : [],
-                date: todayDate,
-              },
-              coachMessage: "Kept your previous routine."
-            });
-          }
-        }).catch(err => {
-          console.error(err);
-          // Fail gracefully on catch to prevent infinite loop
-          updateUserData({
-            dailyPlan: {
-              morning: Array.isArray(profile.dailyPlan?.morning) ? profile.dailyPlan.morning : [],
-              afternoon: Array.isArray(profile.dailyPlan?.afternoon) ? profile.dailyPlan.afternoon : [],
-              evening: Array.isArray(profile.dailyPlan?.evening) ? profile.dailyPlan.evening : [],
-              date: todayDate,
-            },
-            coachMessage: "Kept your previous routine."
-          });
-        })
-        .finally(() => setIsAdjustingPlan(false));
-      }
+    if (!profile?.dailyPlan || !user || isAdjustingPlan) return;
+    const todayDate = new Date().toISOString().split('T')[0];
+    if (profile.dailyPlan.date === todayDate || rolloverCheckedDateRef.current === todayDate) {
+      return;
     }
+
+    rolloverCheckedDateRef.current = todayDate;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setIsAdjustingPlan(true);
+
+    fetch('/api/plan-generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'adjust_daily',
+        goals: profile.goals || [],
+        previousPlan: profile.dailyPlan,
+      }),
+    })
+      .then((res) => res.json())
+      .then((data) => {
+        if (data?.plan) {
+          setSuggestedPlan({
+            date: todayDate,
+            morning: Array.isArray(data.plan.morning) ? data.plan.morning : [],
+            afternoon: Array.isArray(data.plan.afternoon) ? data.plan.afternoon : [],
+            evening: Array.isArray(data.plan.evening) ? data.plan.evening : [],
+            coachMessage:
+              data.coachMessage ||
+              "Based on yesterday, WelBuddy prepared an adapted focus protocol for today.",
+          });
+        }
+      })
+      .catch((err) => {
+        console.error('[WelBuddy Rollover] Suggestion deferred:', err);
+      })
+      .finally(() => setIsAdjustingPlan(false));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile?.dailyPlan, user]);
+
+  const handleApplySuggestedPlan = async () => {
+    if (!suggestedPlan) return;
+    await updateUserData({
+      dailyPlan: {
+        date: suggestedPlan.date,
+        morning: suggestedPlan.morning,
+        afternoon: suggestedPlan.afternoon,
+        evening: suggestedPlan.evening,
+      },
+      coachMessage: suggestedPlan.coachMessage,
+    });
+    setSuggestedPlan(null);
+  };
+
+  const handleKeepCurrentPlan = async () => {
+    if (profile?.dailyPlan) {
+      const todayDate = new Date().toISOString().split('T')[0];
+      await updateUserData({
+        dailyPlan: {
+          date: todayDate,
+          morning: (Array.isArray(profile.dailyPlan.morning) ? profile.dailyPlan.morning : []).map((t) => ({
+            ...t,
+            completed: false,
+          })),
+          afternoon: (Array.isArray(profile.dailyPlan.afternoon) ? profile.dailyPlan.afternoon : []).map((t) => ({
+            ...t,
+            completed: false,
+          })),
+          evening: (Array.isArray(profile.dailyPlan.evening) ? profile.dailyPlan.evening : []).map((t) => ({
+            ...t,
+            completed: false,
+          })),
+        },
+      });
+    }
+    setSuggestedPlan(null);
+  };
+
+  const handleEnableLockScreenAlerts = () => {
+    if (isEnablingNotifs) return;
+    setIsEnablingNotifs(true);
+    setNotifStatusMsg(null);
+    enableNotifications()
+      .then((res) => {
+        if (res.success) {
+          setNotifStatusMsg("Lock-screen alerts active even when the app is closed.");
+        } else if (res.error) {
+          setNotifStatusMsg(res.error);
+        }
+      })
+      .catch(() => {
+        setNotifStatusMsg("Could not enable notifications. Please check device permissions.");
+      })
+      .finally(() => {
+        setIsEnablingNotifs(false);
+      });
+  };
 
   const completeOnboarding = async () => {
     if (profile && !profile.isPremium) {
@@ -609,7 +671,7 @@ export default function Home() {
           {/* 4. WELBUDDY CO-PILOT (TOP PRIORITY DUAL-ENGINE MOAT) */}
           <div className="w-full max-w-md mx-auto mb-12">
             <div 
-              onClick={() => setShowPremium(true)}
+              onClick={() => router.push('/coach')}
               className="bg-gradient-to-b from-[#1a1a3a] to-[#111127] border border-violet-500/50 rounded-3xl p-8 text-center relative overflow-hidden group cursor-pointer shadow-[0_0_30px_rgba(124,58,237,0.15)] mb-6"
             >
               <div className="absolute top-0 right-0 w-32 h-32 bg-violet-500/20 blur-3xl rounded-full" />
@@ -655,13 +717,7 @@ export default function Home() {
             <div className="flex flex-col md:flex-row items-center justify-between gap-4 p-6 bg-[#111127] border border-white/10 rounded-3xl">
               <p className="text-gray-300 font-medium">Need focus sprint or vagus reset?</p>
               <button 
-                onClick={() => {
-                  if (user?.isAnonymous) {
-                    setShowGuestModal(true);
-                  } else {
-                    router.push('/coach');
-                  }
-                }}
+                onClick={() => router.push('/coach')}
                 className="w-full md:w-auto px-6 py-3 bg-gradient-to-r from-violet-600 to-purple-600 hover:from-violet-500 hover:to-purple-500 text-white rounded-xl font-bold transition-all flex items-center justify-center gap-2 shadow-sm"
               >
                 <Brain size={18} className="text-teal-300" />
@@ -673,6 +729,39 @@ export default function Home() {
           {/* 2. YOUR PLAN TODAY */}
           <div className="w-full max-w-md mx-auto mb-12">
             <h3 className="text-gray-400 font-bold tracking-widest uppercase text-sm mb-6 text-center">Your WelGPT Plan</h3>
+
+            {suggestedPlan && (
+              <div className="mb-5 p-4 rounded-2xl bg-gradient-to-br from-violet-950/70 to-[#111127] border border-violet-400/40 shadow-[0_0_24px_rgba(124,58,237,0.18)]">
+                <div className="flex items-start gap-2.5 mb-2">
+                  <Sparkles className="w-4 h-4 text-teal-300 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wider text-violet-200">
+                      WelBuddy Suggested Today&apos;s Adaptation
+                    </p>
+                    <p className="text-xs text-gray-300 mt-1 leading-relaxed">
+                      {suggestedPlan.coachMessage}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 mt-3">
+                  <button
+                    type="button"
+                    onClick={handleApplySuggestedPlan}
+                    className="flex-1 py-2 px-3 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <Check size={14} />
+                    <span>Apply Adaptation</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleKeepCurrentPlan}
+                    className="flex-1 py-2 px-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-gray-200 font-semibold text-xs transition-colors"
+                  >
+                    Keep My Routine
+                  </button>
+                </div>
+              </div>
+            )}
             
             <div className="bg-[#111127] border border-white/10 rounded-3xl p-6 mb-6">
                <div className="space-y-6">
@@ -745,6 +834,65 @@ export default function Home() {
                 <LogIn size={14} />
                 <span>Sign in to sync this routine across devices</span>
               </button>
+            )}
+
+            {!notifDismissed && notifSupported && !notifSubscribed && notifPermission !== 'denied' && (
+              <div className="mt-4 p-4 rounded-2xl bg-[#111127] border border-teal-500/30 relative">
+                <button
+                  type="button"
+                  onClick={() => setNotifDismissed(true)}
+                  aria-label="Dismiss notification prompt"
+                  className="absolute top-3 right-3 text-gray-500 hover:text-white transition-colors p-1"
+                >
+                  <X size={14} />
+                </button>
+                <div className="flex items-start gap-3 pr-5">
+                  <div className="p-2 rounded-xl bg-teal-500/15 text-teal-300 shrink-0 mt-0.5">
+                    <Bell size={16} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-bold text-white">
+                      {notifIsIOS && !notifIsPWA
+                        ? "Install on iPhone / iPad for Lock-Screen Alerts"
+                        : "Lock-Screen Reminders (Works When App Is Off)"}
+                    </p>
+                    {notifIsIOS && !notifIsPWA ? (
+                      <p className="text-xs text-gray-400 mt-1 leading-relaxed">
+                        Apple delivers push alerts when the app is closed only for Home Screen apps: tap{" "}
+                        <Share className="w-3.5 h-3.5 inline text-teal-300 mx-0.5" />{" "}
+                        <strong className="text-gray-200">Share</strong> &rarr;{" "}
+                        <strong className="text-gray-200">Add to Home Screen</strong>, open WelBuddy from there, and tap Enable.
+                      </p>
+                    ) : (
+                      <>
+                        <p className="text-xs text-gray-400 mt-1 leading-relaxed">
+                          Get morning protocol, focus block, and evening unwind nudges even when WelBuddy is closed.
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2 mt-3">
+                          <button
+                            type="button"
+                            onClick={handleEnableLockScreenAlerts}
+                            disabled={isEnablingNotifs}
+                            className="px-3.5 py-2 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 font-bold text-xs transition-colors disabled:opacity-60"
+                          >
+                            {isEnablingNotifs ? "Enabling..." : "Enable Lock-Screen Alerts"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setNotifModalOpen(true)}
+                            className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-300 text-xs font-semibold transition-colors"
+                          >
+                            Customize Times
+                          </button>
+                        </div>
+                      </>
+                    )}
+                    {notifStatusMsg && (
+                      <p className="text-[11px] text-teal-300 mt-2 leading-relaxed">{notifStatusMsg}</p>
+                    )}
+                  </div>
+                </div>
+              </div>
             )}
           </div>
 
