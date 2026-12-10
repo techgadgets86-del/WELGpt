@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { 
   Mic, 
@@ -9,16 +10,15 @@ import {
   VolumeX, 
   X, 
   Sparkles, 
-  Zap, 
   Brain, 
-  RotateCcw, 
-  Check, 
   Radio, 
   CheckSquare, 
   Calendar, 
   Bell, 
   FileText 
 } from "lucide-react";
+
+const subscribeNoop = () => () => {};
 import { AgentState } from "@/lib/useVoiceTalkingAgent";
 import { ExtractionBatch } from "@/lib/welbuddySmartSeparation";
 
@@ -55,26 +55,47 @@ export default function VoiceTalkingAgentModal({
   latestBatch,
   persona,
 }: VoiceTalkingAgentModalProps) {
-  if (!isOpen) return null;
+  const mounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
+
+  useEffect(() => {
+    if (!isOpen || typeof document === "undefined") return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [isOpen, onClose]);
+
+  if (!mounted || !isOpen) return null;
 
   const isListening = agentState === "listening";
   const isSpeaking = agentState === "speaking";
   const isThinking = agentState === "thinking";
 
-  return (
+  const modalContent = (
     <AnimatePresence>
       <motion.div
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/85 backdrop-blur-xl"
+        onClick={onClose}
+        role="dialog"
+        aria-modal="true"
+        aria-label="WelBuddy Voice Agent"
+        className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-6 bg-slate-950/70 backdrop-blur-xl pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))]"
       >
         <motion.div
           initial={{ scale: 0.94, opacity: 0, y: 20 }}
           animate={{ scale: 1, opacity: 1, y: 0 }}
           exit={{ scale: 0.94, opacity: 0, y: 20 }}
           transition={{ type: "spring", damping: 26, stiffness: 300 }}
-          className="relative w-full max-w-xl rounded-3xl bg-gradient-to-b from-[#161435] via-[#111026] to-[#0a0a18] border border-violet-500/30 p-6 sm:p-8 shadow-[0_0_80px_rgba(124,58,237,0.35)] flex flex-col items-center text-center overflow-hidden"
+          onClick={(e) => e.stopPropagation()}
+          className="relative w-full max-w-xl max-h-[92dvh] overflow-y-auto rounded-3xl bg-gradient-to-b from-white/[0.12] via-[#141736]/86 to-[#090c1e]/95 backdrop-blur-2xl border border-white/20 p-5 sm:p-7 shadow-[0_0_80px_rgba(124,58,237,0.35)] flex flex-col items-center text-center"
         >
           {/* Background Ambient Glows */}
           <div className={`absolute -top-24 -left-24 w-72 h-72 rounded-full blur-[100px] pointer-events-none transition-colors duration-700 ${
@@ -129,7 +150,7 @@ export default function VoiceTalkingAgentModal({
           </div>
 
           {/* Central Neural Voice Orb */}
-          <div className="relative my-4 flex items-center justify-center w-52 h-52 sm:w-60 sm:h-60 z-10">
+          <div className="relative my-3 sm:my-4 flex items-center justify-center w-40 h-40 sm:w-56 sm:h-56 z-10 shrink-0">
             {/* Outer Pulsing Wave Rings */}
             <motion.div
               animate={{
@@ -158,7 +179,7 @@ export default function VoiceTalkingAgentModal({
                 scale: isListening || isSpeaking ? [1, 1.08, 0.98, 1] : [1, 1.02, 1],
               }}
               transition={{ repeat: Infinity, duration: 2.2, ease: "easeInOut" }}
-              className={`w-36 h-36 sm:w-44 sm:h-44 rounded-full flex flex-col items-center justify-center p-4 shadow-2xl transition-all duration-700 ${
+              className={`w-28 h-28 sm:w-40 sm:h-40 rounded-full flex flex-col items-center justify-center p-4 shadow-2xl transition-all duration-700 ${
                 isListening
                   ? "bg-gradient-to-tr from-emerald-600 via-teal-500 to-emerald-400 shadow-[0_0_60px_rgba(16,185,129,0.5)]"
                   : isSpeaking
@@ -281,14 +302,14 @@ export default function VoiceTalkingAgentModal({
           </div>
 
           {/* Hands-Free Auto-Turn Toggle */}
-          <div className="mt-5 pt-3 border-t border-white/10 w-full flex items-center justify-between z-10 text-xs">
+          <div className="mt-5 pt-3 border-t border-white/10 w-full flex flex-wrap items-center justify-between gap-2 z-10 text-xs">
             <span className="text-gray-400">
               Hands-Free Auto-Conversation
             </span>
             <button
               type="button"
               onClick={onToggleHandsFree}
-              className={`px-3 py-1 rounded-full font-bold text-[11px] transition-all border ${
+              className={`px-3 py-1 rounded-full font-bold text-[11px] transition-all border shrink-0 ${
                 isHandsFreeEnabled
                   ? "bg-teal-500/20 text-teal-300 border-teal-500/40"
                   : "bg-white/5 text-gray-400 border-white/10"
@@ -301,4 +322,6 @@ export default function VoiceTalkingAgentModal({
       </motion.div>
     </AnimatePresence>
   );
+
+  return createPortal(modalContent, document.body);
 }

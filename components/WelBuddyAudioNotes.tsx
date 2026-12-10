@@ -132,7 +132,7 @@ export default function WelBuddyAudioNotes({
           setInputText((prev) => (prev ? prev + " " + interim : interim));
         };
 
-        recognition.onerror = (event: any) => {
+        recognition.onerror = (event: { error?: string }) => {
           console.warn("Speech recognition error:", event.error);
           setIsRecording(false);
         };
@@ -249,25 +249,25 @@ export default function WelBuddyAudioNotes({
   };
 
   return (
-    <div className="flex flex-col h-full w-full max-w-4xl mx-auto px-2 py-3 overflow-y-auto no-scrollbar">
+    <div className="h-full w-full max-w-4xl mx-auto px-1 sm:px-2 py-2 sm:py-3 overflow-y-auto overflow-x-hidden no-scrollbar pb-20 sm:pb-10">
       {/* Top Muse.ai Inspired Banner */}
-      <div className="bg-[#111127] border border-white/10 rounded-2xl p-4 md:p-5 mb-5 shadow-lg relative overflow-hidden">
+      <div className="bg-[#111127] border border-white/10 rounded-2xl p-3.5 sm:p-5 mb-4 sm:mb-5 shadow-lg relative overflow-hidden">
         <div className="absolute top-0 right-0 w-48 h-48 bg-purple-600/10 rounded-full blur-3xl pointer-events-none" />
 
-        <div className="flex flex-wrap items-center justify-between gap-4 relative z-10">
-          <div>
-            <div className="flex items-center gap-2 mb-1">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 relative z-10 min-w-0">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2 mb-1">
               <span className="px-2.5 py-0.5 rounded-full bg-purple-500/20 border border-purple-500/30 text-purple-300 font-mono text-[10px] font-bold uppercase tracking-wider flex items-center gap-1">
                 <Brain size={11} /> Muse Audio &amp; Brain Dump Hub
               </span>
               <span className="text-gray-400 text-xs">
-                • In-Audio Indexing &amp; Smart Chaptering
+                &bull; In-Audio Indexing &amp; Smart Chaptering
               </span>
             </div>
-            <h2 className="text-xl md:text-2xl font-black text-white tracking-tight flex items-center gap-2">
+            <h2 className="text-lg sm:text-2xl font-black text-white tracking-tight leading-tight">
               Speak or Paste: Instant Action Synthesizer
             </h2>
-            <p className="text-gray-400 text-xs md:text-sm mt-0.5">
+            <p className="text-gray-400 text-xs sm:text-sm mt-1 leading-relaxed">
               Dictate raw thoughts, customer calls, or meetings. WelBuddy automatically extracts structured chapters and prioritized tasks.
             </p>
           </div>
@@ -276,7 +276,7 @@ export default function WelBuddyAudioNotes({
           <button
             type="button"
             onClick={toggleRecording}
-            className={`w-full sm:w-auto justify-center px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm flex items-center gap-2 transition-all touch-manipulation min-h-[44px] ${
+            className={`w-full sm:w-auto shrink-0 justify-center px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm flex items-center gap-2 transition-all touch-manipulation min-h-[42px] ${
               isRecording
                 ? "bg-rose-600 text-white animate-pulse shadow-[0_0_20px_rgba(244,63,94,0.4)]"
                 : "bg-white/5 hover:bg-white/10 text-white border border-white/10 shadow-sm"
@@ -324,17 +324,17 @@ export default function WelBuddyAudioNotes({
           className="w-full bg-transparent border-none outline-none text-white placeholder:text-gray-600 text-sm md:text-base resize-none"
         />
 
-        <div className="flex items-center justify-between pt-3 border-t border-white/5">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-white/5">
           <span className="text-xs font-mono text-gray-500">
             {inputText.split(/\s+/).filter(Boolean).length} words
           </span>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 ml-auto">
             {inputText && (
               <button
                 type="button"
                 onClick={() => setInputText("")}
-                className="px-3 py-1.5 rounded-lg text-gray-500 hover:text-gray-300 text-xs font-bold"
+                className="px-3 py-1.5 rounded-lg text-gray-400 hover:text-gray-200 text-xs font-bold"
               >
                 Clear
               </button>
@@ -344,10 +344,10 @@ export default function WelBuddyAudioNotes({
               type="button"
               onClick={handleSynthesize}
               disabled={!inputText.trim() || isSynthesizing}
-              className="px-4 py-2 rounded-xl bg-gradient-to-r from-violet-600 via-purple-600 to-teal-500 hover:from-violet-500 hover:to-teal-400 text-white font-bold text-xs md:text-sm flex items-center gap-2 shadow-[0_0_20px_rgba(124,58,237,0.3)] transition-all disabled:opacity-50"
+              className="px-4 py-2 rounded-xl bg-gradient-to-r from-violet-600 via-purple-600 to-teal-500 hover:from-violet-500 hover:to-teal-400 text-white font-bold text-xs sm:text-sm flex items-center gap-2 shadow-[0_0_20px_rgba(124,58,237,0.3)] transition-all disabled:opacity-50 touch-manipulation"
             >
               {isSynthesizing ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
-              {isSynthesizing ? "Synthesizing Plan..." : "Synthesize Action Plan"}
+              {isSynthesizing ? "Synthesizing..." : "Synthesize Plan"}
             </button>
           </div>
         </div>
@@ -437,11 +437,11 @@ export default function WelBuddyAudioNotes({
                   {tasks.map((t) => (
                     <div
                       key={t.id}
-                      className="p-3 rounded-xl bg-white/5 border border-white/5 flex items-center justify-between gap-3"
+                      className="p-3 rounded-xl bg-white/5 border border-white/5 flex items-center justify-between gap-3 min-w-0"
                     >
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0">
                         <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase ${
+                          className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase shrink-0 ${
                             t.priority === "high"
                               ? "bg-rose-500/20 text-rose-300"
                               : t.priority === "quick"
@@ -451,7 +451,7 @@ export default function WelBuddyAudioNotes({
                         >
                           {t.priority}
                         </span>
-                        <span className="text-white text-sm font-medium">{t.title}</span>
+                        <span className="text-white text-sm font-medium break-words min-w-0">{t.title}</span>
                       </div>
                       <span className="text-xs font-mono text-gray-500 shrink-0">
                         {t.estimatedMinutes}m
@@ -466,11 +466,11 @@ export default function WelBuddyAudioNotes({
       </AnimatePresence>
 
       {/* Captured Smart Notes from AI Co-Pilot & Voice Agent */}
-      <div className="mt-8 pt-6 border-t border-white/10 space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
+      <div className="mt-6 pt-5 border-t border-white/10 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
             <h3 className="text-base font-bold text-white flex items-center gap-2">
-              <FileText size={18} className="text-teal-400" />
+              <FileText size={18} className="text-teal-400 shrink-0" />
               <span>Smart Notes Vault ({savedNotes.length})</span>
             </h3>
             <p className="text-gray-400 text-xs mt-0.5">
@@ -478,7 +478,7 @@ export default function WelBuddyAudioNotes({
             </p>
           </div>
           {savedNotes.length > 0 && (
-            <span className="px-2 py-0.5 rounded-full bg-teal-500/20 text-teal-300 text-[10px] font-mono font-bold">
+            <span className="px-2 py-0.5 rounded-full bg-teal-500/20 text-teal-300 text-[10px] font-mono font-bold shrink-0">
               AI Indexed
             </span>
           )}

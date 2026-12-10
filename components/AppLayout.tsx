@@ -14,6 +14,7 @@ import GuestLoginModal from "./GuestLoginModal";
 import NotificationSystem from "./NotificationSystem";
 import NotificationBell from "./NotificationBell";
 import ReferralRewardModal from "./ReferralRewardModal";
+import AdvancedNotificationModal from "./AdvancedNotificationModal";
 import { usePushNotifications } from "@/lib/usePushNotifications";
 import { OfflineBanner } from "./OfflineBanner";
 
@@ -30,6 +31,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
   const [showReferralModal, setShowReferralModal] = useState(false);
+  const [showNotificationsModal, setShowNotificationsModal] = useState(false);
   const pathname = usePathname();
   const router = useRouter();
   const { user, profile, loading, setShowGuestModal } = useAuth();
@@ -52,6 +54,12 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     handleResize();
     window.addEventListener("resize", handleResize);
     return () => window.removeEventListener("resize", handleResize);
+  }, []);
+
+  useEffect(() => {
+    const handleOpenNotifs = () => setShowNotificationsModal(true);
+    window.addEventListener("welbuddy_open_notifications_modal", handleOpenNotifs);
+    return () => window.removeEventListener("welbuddy_open_notifications_modal", handleOpenNotifs);
   }, []);
 
   const navItems = [
@@ -108,11 +116,11 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         transition={springTransition}
         className="hidden md:flex flex-col h-full max-h-[100dvh] border-r border-white/10 bg-[#111127] relative z-20 shrink-0 overflow-hidden"
       >
-        <div className="p-5 flex items-center justify-between min-h-[72px] shrink-0">
+        <div className={`flex items-center min-h-[72px] shrink-0 ${sidebarOpen ? "p-5 justify-between" : "p-3 flex-col gap-2 justify-center"}`}>
           <motion.div animate={{ opacity: sidebarOpen ? 1 : 0, display: sidebarOpen ? "block" : "none" }}>
             <Image src="/logo-full.png" alt="WelGPT" width={120} height={28} className="h-[28px] w-auto object-contain" priority />
           </motion.div>
-          <div className="flex items-center gap-1">
+          <div className={`flex items-center ${sidebarOpen ? "gap-1.5" : "flex-col gap-2"}`}>
             <NotificationBell />
             <button onClick={() => setSidebarOpen(!sidebarOpen)} className="p-2 rounded-lg hover:bg-white/10 transition-colors shrink-0" aria-label={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"}>
               {sidebarOpen ? <X size={20} /> : <Menu size={20} />}
@@ -201,7 +209,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       {/* ============================================================== */}
       {/* MOBILE TOP BAR */}
       {/* ============================================================== */}
-      <div className="md:hidden flex items-center justify-between px-4 py-3 border-b border-white/10 bg-[#111127]/95 backdrop-blur-md sticky top-0 z-30 pt-[calc(0.6rem+env(safe-area-inset-top))] pl-[calc(1rem+env(safe-area-inset-left))] pr-[calc(1rem+env(safe-area-inset-right))]">
+      <div className="md:hidden shrink-0 flex items-center justify-between px-4 py-3 border-b border-white/10 bg-[#111127]/95 backdrop-blur-md sticky top-0 z-30 pt-[calc(0.6rem+env(safe-area-inset-top))] pl-[calc(1rem+env(safe-area-inset-left))] pr-[calc(1rem+env(safe-area-inset-right))]">
         <Link href="/" className="flex items-center">
           <Image src="/logo-full.png" alt="WelGPT" width={96} height={22} className="h-[22px] w-auto object-contain" priority />
         </Link>
@@ -305,15 +313,24 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       <NotificationSystem />
       <GuestLoginModal />
       <ReferralRewardModal isOpen={showReferralModal} onClose={() => setShowReferralModal(false)} />
+      <AdvancedNotificationModal
+        isOpen={showNotificationsModal}
+        onClose={() => {
+          setShowNotificationsModal(false);
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("welbuddy_notifications_status_changed"));
+          }
+        }}
+      />
 
       {/* ============================================================== */}
       {/* MAIN CONTENT AREA */}
       {/* ============================================================== */}
-      <main className={`flex-1 min-w-0 @container/main overflow-y-auto overflow-x-hidden relative no-scrollbar bg-[#0a0a1a] transition-[padding] duration-200 ${
+      <main className={`flex-1 min-w-0 min-h-0 @container/main relative no-scrollbar bg-[#0a0a1a] transition-[padding] duration-200 ${
         pathname === "/coach"
-          ? "px-2.5 sm:px-6 md:px-6 lg:px-10 pt-1 sm:pt-4 pb-[calc(4.8rem+env(safe-area-inset-bottom))] md:pb-6"
-          : "px-3.5 sm:px-6 md:px-6 lg:px-10 pt-3 sm:pt-6 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-8"
-      } pl-[calc(0.75rem+env(safe-area-inset-left))] pr-[calc(0.75rem+env(safe-area-inset-right))]`}>        
+          ? "flex flex-col overflow-hidden pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] sm:px-6 lg:px-10 pt-1.5 sm:pt-3 pb-[calc(4.4rem+env(safe-area-inset-bottom))] md:pb-5"
+          : "overflow-y-auto overflow-x-hidden pl-[max(0.875rem,env(safe-area-inset-left))] pr-[max(0.875rem,env(safe-area-inset-right))] sm:px-6 lg:px-10 pt-3 sm:pt-6 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-8"
+      }`}>        
         <OfflineBanner />
         {children}
       </main>

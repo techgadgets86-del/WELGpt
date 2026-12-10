@@ -1,26 +1,22 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { 
   CheckSquare, 
-  Square, 
   Plus, 
   Trash2, 
   Sparkles, 
-  Flame, 
   Zap, 
   Brain, 
   Clock, 
-  ArrowRight, 
   Check, 
-  AlertCircle,
-  TrendingUp,
-  Filter,
-  Layers,
   Activity,
-  Dumbbell,
-  Bell
+  Bell,
+  X
 } from "lucide-react";
+
+const subscribeNoop = () => () => {};
 import { motion, AnimatePresence } from "framer-motion";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/AuthContext";
@@ -97,7 +93,8 @@ export default function WelBuddyTasks({
   onSelectTaskForChat?: (taskTitle: string) => void;
 }) {
   const router = useRouter();
-  const { profile, updateUserData } = useAuth();
+  const mounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
+  const { profile } = useAuth();
   const [tasks, setTasks] = useState<WelBuddyTask[]>([]);
   const [filter, setFilter] = useState<"all" | "business" | "wellness" | "sprint">("all");
   const [showAddModal, setShowAddModal] = useState(false);
@@ -256,31 +253,45 @@ export default function WelBuddyTasks({
   const completedCount = tasks.filter((t) => t.completed).length;
   const progressPercent = tasks.length > 0 ? Math.round((completedCount / tasks.length) * 100) : 0;
 
+  useEffect(() => {
+    if (!showAddModal || typeof document === "undefined") return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowAddModal(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [showAddModal]);
+
   return (
-    <div className="flex flex-col h-full w-full max-w-4xl mx-auto px-2 py-3 overflow-y-auto no-scrollbar">
+    <div className="h-full w-full max-w-4xl mx-auto px-1 sm:px-2 py-2 sm:py-3 overflow-y-auto overflow-x-hidden no-scrollbar pb-20 sm:pb-10">
       {/* Top Banner Stats */}
-      <div className="bg-[#111127] border border-white/10 rounded-2xl p-4 md:p-5 mb-5 shadow-lg relative overflow-hidden">
+      <div className="bg-[#111127] border border-white/10 rounded-2xl p-3.5 sm:p-5 mb-4 sm:mb-5 shadow-lg relative overflow-hidden">
         <div className="absolute top-0 right-0 w-48 h-48 bg-violet-600/10 rounded-full blur-3xl pointer-events-none" />
         
-        <div className="flex flex-wrap items-center justify-between gap-4 relative z-10">
-          <div>
-            <div className="flex items-center gap-2 mb-1">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 relative z-10 min-w-0">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2 mb-1">
               <span className="px-2.5 py-0.5 rounded-full bg-violet-500/20 border border-violet-500/30 text-violet-300 font-mono text-[10px] font-bold uppercase tracking-wider">
                 WelBuddy Tasks Engine
               </span>
               <span className="text-gray-400 text-xs">
-                • {tasks.length} Total • {completedCount} Done
+                &bull; {tasks.length} Total &bull; {completedCount} Done
               </span>
             </div>
-            <h2 className="text-xl md:text-2xl font-black text-white tracking-tight flex items-center gap-2">
+            <h2 className="text-lg sm:text-2xl font-black text-white tracking-tight leading-tight">
               Daily Executive &amp; Wellness Action Hub
             </h2>
-            <p className="text-gray-400 text-xs md:text-sm mt-0.5">
+            <p className="text-gray-400 text-xs sm:text-sm mt-1 leading-relaxed">
               High-leverage business tasks paired with mandatory nervous system protection.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -288,26 +299,27 @@ export default function WelBuddyTasks({
                   window.dispatchEvent(new CustomEvent("welbuddy_open_notifications_modal"));
                 }
               }}
-              className="px-3 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 hover:text-white font-bold text-xs flex items-center gap-1.5 transition-all shadow-sm touch-manipulation min-h-[40px]"
+              className="px-3 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 hover:text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-all shadow-sm touch-manipulation min-h-[40px]"
               title="Configure Lock-Screen & Background Notifications"
             >
-              <Bell size={14} className="text-teal-400" />
-              <span>Lock-Screen Alerts</span>
+              <Bell size={14} className="text-teal-400 shrink-0" />
+              <span className="truncate">Lock Alerts</span>
             </button>
 
             <button
               type="button"
               onClick={() => setShowAddModal(true)}
-              className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-violet-600 to-purple-600 hover:from-violet-500 hover:to-purple-500 text-white font-bold text-xs md:text-sm flex items-center gap-2 shadow-[0_0_20px_rgba(124,58,237,0.3)] transition-all touch-manipulation min-h-[40px]"
+              className="px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-violet-600 to-purple-600 hover:from-violet-500 hover:to-purple-500 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-[0_0_20px_rgba(124,58,237,0.3)] transition-all touch-manipulation min-h-[40px]"
             >
-              <Plus size={16} /> New Task
+              <Plus size={16} className="shrink-0" />
+              <span>New Task</span>
             </button>
           </div>
         </div>
 
         {/* Progress Bar */}
-        <div className="mt-4 pt-4 border-t border-white/5 flex items-center gap-4">
-          <div className="flex-1 bg-white/5 rounded-full h-2 overflow-hidden border border-white/5">
+        <div className="mt-3.5 pt-3.5 border-t border-white/5 flex items-center gap-3 relative z-10">
+          <div className="flex-1 bg-white/5 rounded-full h-2 overflow-hidden border border-white/5 min-w-0">
             <motion.div
               initial={{ width: 0 }}
               animate={{ width: `${progressPercent}%` }}
@@ -322,12 +334,12 @@ export default function WelBuddyTasks({
       </div>
 
       {/* Filter Tabs */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3 sm:mb-4">
-        <div className="flex items-center gap-1 bg-[#111127] p-1 rounded-xl border border-white/10 text-xs overflow-x-auto no-scrollbar w-full sm:w-auto">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3.5">
+        <div className="grid grid-cols-4 sm:flex items-center gap-1 bg-[#111127] p-1 rounded-xl border border-white/10 text-xs w-full sm:w-auto">
           <button
             type="button"
             onClick={() => setFilter("all")}
-            className={`px-2.5 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap text-[11px] sm:text-xs touch-manipulation ${
+            className={`px-2 sm:px-2.5 py-1.5 rounded-lg font-bold transition-all truncate text-[11px] sm:text-xs touch-manipulation text-center ${
               filter === "all" ? "bg-violet-600 text-white shadow-sm" : "text-gray-400 hover:text-white"
             }`}
           >
@@ -336,29 +348,32 @@ export default function WelBuddyTasks({
           <button
             type="button"
             onClick={() => setFilter("business")}
-            className={`px-2.5 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap text-[11px] sm:text-xs flex items-center gap-1 touch-manipulation ${
+            className={`px-2 sm:px-2.5 py-1.5 rounded-lg font-bold transition-all truncate text-[11px] sm:text-xs flex items-center justify-center gap-1 touch-manipulation ${
               filter === "business" ? "bg-violet-600 text-white shadow-sm" : "text-gray-400 hover:text-white"
             }`}
           >
-            ⚡ Business
+            <span>⚡</span>
+            <span className="truncate">Business</span>
           </button>
           <button
             type="button"
             onClick={() => setFilter("wellness")}
-            className={`px-2.5 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap text-[11px] sm:text-xs flex items-center gap-1 touch-manipulation ${
+            className={`px-2 sm:px-2.5 py-1.5 rounded-lg font-bold transition-all truncate text-[11px] sm:text-xs flex items-center justify-center gap-1 touch-manipulation ${
               filter === "wellness" ? "bg-violet-600 text-white shadow-sm" : "text-gray-400 hover:text-white"
             }`}
           >
-            🧘 Wellness
+            <span>🧘</span>
+            <span className="truncate">Wellness</span>
           </button>
           <button
             type="button"
             onClick={() => setFilter("sprint")}
-            className={`px-2.5 py-1.5 rounded-lg font-bold transition-all whitespace-nowrap text-[11px] sm:text-xs flex items-center gap-1 touch-manipulation ${
+            className={`px-2 sm:px-2.5 py-1.5 rounded-lg font-bold transition-all truncate text-[11px] sm:text-xs flex items-center justify-center gap-1 touch-manipulation ${
               filter === "sprint" ? "bg-violet-600 text-white shadow-sm" : "text-gray-400 hover:text-white"
             }`}
           >
-            🎯 Sprints
+            <span>🎯</span>
+            <span className="truncate">Sprints</span>
           </button>
         </div>
 
@@ -384,10 +399,10 @@ export default function WelBuddyTasks({
       </div>
 
       {/* Task List */}
-      <div className="space-y-3 flex-1 pb-16">
+      <div className="space-y-3">
         <AnimatePresence>
           {filteredTasks.length === 0 ? (
-            <div className="text-center py-12 border border-dashed border-white/10 rounded-2xl bg-[#111127]/50">
+            <div className="text-center py-12 px-4 border border-dashed border-white/10 rounded-2xl bg-[#111127]/50">
               <CheckSquare size={36} className="mx-auto text-gray-600 mb-3" />
               <p className="text-white font-bold text-sm">No tasks in this category.</p>
               <p className="text-gray-500 text-xs mt-1">
@@ -404,18 +419,19 @@ export default function WelBuddyTasks({
                   initial={{ opacity: 0, y: 8 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, scale: 0.95 }}
-                  className={`p-4 rounded-2xl border transition-all ${
+                  className={`p-3 sm:p-4 rounded-2xl border transition-all min-w-0 overflow-hidden ${
                     task.completed
                       ? "bg-[#111127]/40 border-white/5 opacity-65"
                       : "bg-[#111127] border-white/10 hover:border-violet-500/40 shadow-sm"
                   }`}
                 >
-                  <div className="flex items-start gap-3">
+                  <div className="flex items-start gap-2.5 sm:gap-3 min-w-0">
                     {/* Checkbox */}
                     <button
                       type="button"
                       onClick={() => handleToggleTask(task.id)}
-                      className="mt-0.5 text-gray-400 hover:text-teal-400 transition-colors shrink-0"
+                      aria-label={task.completed ? "Mark incomplete" : "Mark complete"}
+                      className="mt-0.5 text-gray-400 hover:text-teal-400 transition-colors shrink-0 touch-manipulation"
                     >
                       {task.completed ? (
                         <div className="w-5 h-5 rounded-md bg-teal-500/20 border border-teal-400/60 flex items-center justify-center text-teal-300">
@@ -428,7 +444,7 @@ export default function WelBuddyTasks({
 
                     {/* Task Content */}
                     <div className="flex-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-2 mb-1">
+                      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 mb-1.5">
                         {/* Priority Badge */}
                         <span
                           className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider font-mono ${
@@ -451,20 +467,20 @@ export default function WelBuddyTasks({
 
                         {/* Routine Exercise Origin Badge */}
                         {task.fromRoutine && (
-                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold flex items-center gap-1 font-mono">
-                            🏋️ Routine Exercise {task.routineTime && `(${task.routineTime})`}
+                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold inline-flex items-center gap-1 font-mono max-w-full truncate">
+                            🏋️ Routine {task.routineTime ? `(${task.routineTime})` : ""}
                           </span>
                         )}
 
                         {/* Time estimate */}
-                        <span className="text-[10px] font-mono text-gray-500 flex items-center gap-0.5 ml-auto">
+                        <span className="text-[10px] font-mono text-gray-500 flex items-center gap-0.5 ml-auto shrink-0">
                           <Clock size={11} /> {task.estimatedMinutes}m
                         </span>
                       </div>
 
                       {/* Title */}
                       <p
-                        className={`text-sm md:text-base font-semibold leading-snug transition-all ${
+                        className={`text-sm sm:text-base font-semibold leading-snug break-words transition-all ${
                           task.completed ? "line-through text-gray-500" : "text-white"
                         }`}
                       >
@@ -473,16 +489,16 @@ export default function WelBuddyTasks({
 
                       {/* Sub-tasks breakdown if present */}
                       {task.subTasks && task.subTasks.length > 0 && (
-                        <div className="mt-3 pl-2 border-l-2 border-violet-500/30 space-y-2">
+                        <div className="mt-3 pl-2.5 border-l-2 border-violet-500/30 space-y-2">
                           <p className="text-[10px] font-mono uppercase font-bold text-violet-300 tracking-wider">
                             WelBuddy Sub-Steps:
                           </p>
                           {task.subTasks.map((st) => (
-                            <div key={st.id} className="flex items-center gap-2">
+                            <div key={st.id} className="flex items-start gap-2 min-w-0">
                               <button
                                 type="button"
                                 onClick={() => handleToggleSubTask(task.id, st.id)}
-                                className="text-gray-400 hover:text-teal-400"
+                                className="text-gray-400 hover:text-teal-400 shrink-0 mt-0.5"
                               >
                                 {st.completed ? (
                                   <div className="w-3.5 h-3.5 rounded bg-teal-500/20 border border-teal-400/60 flex items-center justify-center text-teal-300">
@@ -493,7 +509,7 @@ export default function WelBuddyTasks({
                                 )}
                               </button>
                               <span
-                                className={`text-xs ${
+                                className={`text-xs break-words min-w-0 ${
                                   st.completed ? "line-through text-gray-500" : "text-gray-300"
                                 }`}
                               >
@@ -506,17 +522,17 @@ export default function WelBuddyTasks({
 
                       {/* Action buttons under task */}
                       {!task.completed && (
-                        <div className="flex flex-wrap items-center gap-2 mt-3 pt-2 border-t border-white/5">
+                        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2 mt-3 pt-2.5 border-t border-white/5">
                           {/* AI Breakdown Button */}
                           {!task.subTasks && (
                             <button
                               type="button"
                               onClick={() => handleBreakdownTask(task)}
                               disabled={isBreaking}
-                              className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-violet-500/20 border border-white/10 hover:border-violet-500/30 text-gray-300 hover:text-white text-xs font-medium flex items-center gap-1.5 transition-all"
+                              className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-violet-500/20 border border-white/10 hover:border-violet-500/30 text-gray-300 hover:text-white text-[11px] sm:text-xs font-medium flex items-center justify-center sm:justify-start gap-1.5 transition-all min-h-[34px] touch-manipulation"
                             >
-                              <Sparkles size={12} className={isBreaking ? "animate-spin text-violet-400" : "text-violet-400"} />
-                              {isBreaking ? "Breaking Down..." : "Decompose with AI"}
+                              <Sparkles size={12} className={`shrink-0 ${isBreaking ? "animate-spin text-violet-400" : "text-violet-400"}`} />
+                              <span className="truncate">{isBreaking ? "Breaking Down..." : "AI Breakdown"}</span>
                             </button>
                           )}
 
@@ -524,9 +540,10 @@ export default function WelBuddyTasks({
                           <button
                             type="button"
                             onClick={() => handleLaunchSprint(task)}
-                            className="px-2.5 py-1 rounded-lg bg-teal-500/10 hover:bg-teal-500/20 border border-teal-500/20 hover:border-teal-500/40 text-teal-300 text-xs font-medium flex items-center gap-1.5 transition-all"
+                            className="px-2.5 py-1.5 rounded-lg bg-teal-500/10 hover:bg-teal-500/20 border border-teal-500/20 hover:border-teal-500/40 text-teal-300 text-[11px] sm:text-xs font-medium flex items-center justify-center sm:justify-start gap-1.5 transition-all min-h-[34px] touch-manipulation"
                           >
-                            <Zap size={12} /> Launch Flow Sprint
+                            <Zap size={12} className="shrink-0" />
+                            <span className="truncate">Flow Sprint</span>
                           </button>
 
                           {/* Routine Link if from routine */}
@@ -534,9 +551,10 @@ export default function WelBuddyTasks({
                             <button
                               type="button"
                               onClick={() => router.push(`/routine`)}
-                              className="px-2.5 py-1 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 text-emerald-300 text-xs font-medium flex items-center gap-1.5 transition-all"
+                              className="px-2.5 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 text-emerald-300 text-[11px] sm:text-xs font-medium flex items-center justify-center sm:justify-start gap-1.5 transition-all min-h-[34px] touch-manipulation"
                             >
-                              <Activity size={12} /> Open in Routine
+                              <Activity size={12} className="shrink-0" />
+                              <span className="truncate">In Routine</span>
                             </button>
                           )}
 
@@ -545,9 +563,10 @@ export default function WelBuddyTasks({
                             <button
                               type="button"
                               onClick={() => onSelectTaskForChat(`Help me execute this task efficiently: "${task.title}". What is the exact step-by-step strategy?`)}
-                              className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-gray-400 hover:text-white text-xs font-medium flex items-center gap-1 transition-all"
+                              className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 hover:text-white text-[11px] sm:text-xs font-medium flex items-center justify-center sm:justify-start gap-1.5 transition-all min-h-[34px] touch-manipulation"
                             >
-                              <Brain size={12} /> Strategize in Chat
+                              <Brain size={12} className="shrink-0" />
+                              <span className="truncate">Strategize</span>
                             </button>
                           )}
                         </div>
@@ -558,8 +577,9 @@ export default function WelBuddyTasks({
                     <button
                       type="button"
                       onClick={() => handleDeleteTask(task.id)}
-                      className="text-gray-500 hover:text-rose-400 p-1 rounded-lg hover:bg-white/5 transition-colors shrink-0"
+                      className="text-gray-500 hover:text-rose-400 p-1.5 rounded-lg hover:bg-white/5 transition-colors shrink-0"
                       title="Delete task"
+                      aria-label="Delete task"
                     >
                       <Trash2 size={15} />
                     </button>
@@ -571,25 +591,33 @@ export default function WelBuddyTasks({
         </AnimatePresence>
       </div>
 
-      {/* Add Task Modal - Mobile bottom sheet / Desktop centered */}
-      {showAddModal && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/70 backdrop-blur-sm">
+      {/* Add Task Modal - Portal to document.body with frosted glass surface */}
+      {mounted && showAddModal && createPortal(
+        <div
+          onClick={() => setShowAddModal(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="New WelBuddy Task"
+          className="fixed inset-0 z-[9999] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/65 backdrop-blur-md"
+        >
           <motion.div
-            initial={{ opacity: 0, y: 40 }}
+            initial={{ opacity: 0, y: 30 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 40 }}
-            className="w-full max-w-md bg-[#111127] border border-white/10 rounded-t-3xl sm:rounded-2xl p-5 pb-[calc(2rem+env(safe-area-inset-bottom))] sm:pb-5 shadow-2xl"
+            exit={{ opacity: 0, y: 30 }}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md max-h-[88dvh] overflow-y-auto bg-gradient-to-b from-white/[0.12] via-[#131836]/88 to-[#090c1e]/95 backdrop-blur-2xl border border-white/20 rounded-t-3xl sm:rounded-3xl p-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:pb-5 shadow-2xl"
           >
             <div className="flex items-center justify-between pb-3 border-b border-white/10 mb-4">
               <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <Plus size={18} className="text-violet-400" /> New WelBuddy Task
+                <Plus size={18} className="text-violet-300" /> New WelBuddy Task
               </h3>
               <button
                 type="button"
                 onClick={() => setShowAddModal(false)}
-                className="text-gray-400 hover:text-white text-sm"
+                aria-label="Close new task modal"
+                className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-gray-200 hover:text-white transition-colors"
               >
-                ✕
+                <X size={16} />
               </button>
             </div>
 
@@ -605,7 +633,7 @@ export default function WelBuddyTasks({
                   value={newTitle}
                   onChange={(e) => setNewTitle(e.target.value)}
                   placeholder="e.g. Finish client proposal deck without distractions"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-black/40 border border-white/10 text-white placeholder:text-gray-600 text-sm outline-none focus:border-violet-500 transition-colors"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-white/[0.06] border border-white/15 text-white placeholder:text-gray-500 text-sm outline-none focus:border-violet-400 transition-colors"
                 />
               </div>
 
@@ -616,8 +644,8 @@ export default function WelBuddyTasks({
                   </label>
                   <select
                     value={newCategory}
-                    onChange={(e) => setNewCategory(e.target.value as any)}
-                    className="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-white text-xs outline-none focus:border-violet-500"
+                    onChange={(e) => setNewCategory(e.target.value as "business" | "wellness" | "sprint")}
+                    className="w-full px-3 py-2 rounded-xl bg-white/[0.06] border border-white/15 text-white text-xs outline-none focus:border-violet-400 [color-scheme:dark]"
                   >
                     <option value="business">💼 Business</option>
                     <option value="wellness">🧘 Wellness</option>
@@ -631,8 +659,8 @@ export default function WelBuddyTasks({
                   </label>
                   <select
                     value={newPriority}
-                    onChange={(e) => setNewPriority(e.target.value as any)}
-                    className="w-full px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-white text-xs outline-none focus:border-violet-500"
+                    onChange={(e) => setNewPriority(e.target.value as "high" | "medium" | "quick")}
+                    className="w-full px-3 py-2 rounded-xl bg-white/[0.06] border border-white/15 text-white text-xs outline-none focus:border-violet-400 [color-scheme:dark]"
                   >
                     <option value="high">🔥 High Leverage</option>
                     <option value="medium">📌 Standard</option>
@@ -660,7 +688,7 @@ export default function WelBuddyTasks({
                 <button
                   type="button"
                   onClick={() => setShowAddModal(false)}
-                  className="px-4 py-2 rounded-xl text-gray-400 hover:text-white text-xs font-bold"
+                  className="px-4 py-2 rounded-xl text-gray-300 hover:text-white text-xs font-bold"
                 >
                   Cancel
                 </button>
@@ -673,7 +701,8 @@ export default function WelBuddyTasks({
               </div>
             </form>
           </motion.div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

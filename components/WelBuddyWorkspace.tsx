@@ -1,17 +1,12 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { useSearchParams } from "next/navigation";
 import { 
   Brain, 
   CheckSquare, 
   Calendar, 
   Mic, 
-  Sparkles, 
-  Zap, 
-  Layers,
-  ArrowRight,
-  TrendingUp,
-  Clock,
   Bell
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -42,7 +37,21 @@ function playTabTone(freq = 540, duration = 0.05) {
 }
 
 export default function WelBuddyWorkspace() {
-  const [activeTab, setActiveTab] = useState<WelBuddyTab>("chat");
+  const searchParams = useSearchParams();
+  const urlTabParam = searchParams.get("tab");
+  const normalizedUrlTab: WelBuddyTab | null =
+    urlTabParam === "tasks" || urlTabParam === "routine" || urlTabParam === "audio" || urlTabParam === "chat"
+      ? urlTabParam
+      : null;
+
+  const [prevUrlTab, setPrevUrlTab] = useState<WelBuddyTab | null>(normalizedUrlTab);
+  const [activeTab, setActiveTab] = useState<WelBuddyTab>(() => normalizedUrlTab || "chat");
+
+  if (normalizedUrlTab && normalizedUrlTab !== prevUrlTab) {
+    setPrevUrlTab(normalizedUrlTab);
+    setActiveTab(normalizedUrlTab);
+  }
+
   const [pendingTasksCount, setPendingTasksCount] = useState(0);
   const [notesCount, setNotesCount] = useState(0);
   const [remindersCount, setRemindersCount] = useState(0);
@@ -113,12 +122,12 @@ export default function WelBuddyWorkspace() {
   };
 
   return (
-    <div className="flex flex-col h-full w-full max-w-5xl mx-auto relative z-10 pt-0 sm:pt-1 pb-1 sm:pb-4">
+    <div className="flex flex-col h-full min-h-0 w-full max-w-5xl mx-auto relative z-10 pt-0 sm:pt-1 pb-0 sm:pb-3">
       {/* Top Workspace Bar: Status & Lock-Screen Alerts Access */}
-      <div className="px-2 pb-1.5 flex items-center justify-between text-xs">
-        <div className="flex items-center gap-1.5 text-gray-400">
-          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-          <span className="text-[11px] font-semibold text-gray-300">WelBuddy Co-Pilot</span>
+      <div className="shrink-0 px-1 sm:px-2 pb-1.5 flex items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-1.5 text-gray-400 min-w-0">
+          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+          <span className="text-[11px] font-semibold text-gray-300 truncate">WelBuddy Co-Pilot</span>
         </div>
         <button
           type="button"
@@ -127,10 +136,11 @@ export default function WelBuddyWorkspace() {
               window.dispatchEvent(new CustomEvent("welbuddy_open_notifications_modal"));
             }
           }}
-          className="flex items-center gap-1.5 text-[11px] font-medium text-teal-300 hover:text-white py-1 px-2.5 rounded-lg bg-teal-500/10 hover:bg-teal-500/20 border border-teal-500/25 transition-all touch-manipulation active:scale-[0.98]"
+          className="shrink-0 flex items-center gap-1.5 text-[11px] font-medium text-teal-300 hover:text-white py-1 px-2.5 rounded-lg bg-teal-500/10 hover:bg-teal-500/20 border border-teal-500/25 transition-all touch-manipulation active:scale-[0.98]"
         >
-          <Bell size={12} className="text-teal-400" />
-          <span>Lock-Screen Alerts</span>
+          <Bell size={12} className="text-teal-400 shrink-0" />
+          <span>Alerts</span>
+          <span className="hidden sm:inline">&amp; Reminders</span>
           {remindersCount > 0 && (
             <span className="px-1.5 py-0.2 rounded-full text-[9px] font-mono font-bold bg-amber-500/30 text-amber-300 border border-amber-500/40">
               {remindersCount}
@@ -140,19 +150,19 @@ export default function WelBuddyWorkspace() {
       </div>
 
       {/* Top Workspace Segmented Control (Tabs) - Responsive Grid for all mobile screens */}
-      <div className="px-1 sm:px-2 pb-2">
+      <div className="shrink-0 px-0.5 sm:px-2 pb-2">
         <div className="grid grid-cols-4 gap-1 sm:gap-2 bg-[#111127] p-1 sm:p-1.5 rounded-2xl border border-white/10 shadow-lg">
           <button
             type="button"
             onClick={() => handleTabSwitch("chat")}
-            className={`py-2 px-1 sm:px-3 rounded-xl font-bold text-[11px] sm:text-xs md:text-sm flex items-center justify-center gap-1 sm:gap-2 transition-all min-w-0 touch-manipulation ${
+            className={`py-1.5 sm:py-2 px-1 sm:px-3 rounded-xl font-bold text-[10px] sm:text-xs md:text-sm flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 transition-all min-w-0 touch-manipulation ${
               activeTab === "chat"
                 ? "bg-gradient-to-r from-violet-600 to-purple-600 text-white shadow-md shadow-violet-600/30"
                 : "text-gray-400 hover:text-white hover:bg-white/5"
             }`}
           >
-            <Brain size={14} className={`shrink-0 ${activeTab === "chat" ? "text-teal-300" : "text-gray-400"}`} />
-            <span className="truncate">
+            <Brain size={15} className={`shrink-0 ${activeTab === "chat" ? "text-teal-300" : "text-gray-400"}`} />
+            <span className="truncate max-w-full leading-tight">
               <span className="inline sm:hidden">Chat</span>
               <span className="hidden sm:inline">Co-Pilot Chat</span>
             </span>
@@ -161,20 +171,20 @@ export default function WelBuddyWorkspace() {
           <button
             type="button"
             onClick={() => handleTabSwitch("tasks")}
-            className={`py-2 px-1 sm:px-3 rounded-xl font-bold text-[11px] sm:text-xs md:text-sm flex items-center justify-center gap-1 sm:gap-2 transition-all min-w-0 touch-manipulation ${
+            className={`relative py-1.5 sm:py-2 px-1 sm:px-3 rounded-xl font-bold text-[10px] sm:text-xs md:text-sm flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 transition-all min-w-0 touch-manipulation ${
               activeTab === "tasks"
                 ? "bg-gradient-to-r from-violet-600 to-purple-600 text-white shadow-md shadow-violet-600/30"
                 : "text-gray-400 hover:text-white hover:bg-white/5"
             }`}
           >
-            <CheckSquare size={14} className={`shrink-0 ${activeTab === "tasks" ? "text-teal-300" : "text-gray-400"}`} />
-            <span className="truncate">
+            <CheckSquare size={15} className={`shrink-0 ${activeTab === "tasks" ? "text-teal-300" : "text-gray-400"}`} />
+            <span className="truncate max-w-full leading-tight">
               <span className="inline sm:hidden">Tasks</span>
               <span className="hidden sm:inline">WelBuddy Tasks</span>
             </span>
             {pendingTasksCount > 0 && (
-              <span className={`px-1.5 py-0.2 rounded-full text-[9px] sm:text-[10px] font-mono font-bold shrink-0 ${
-                activeTab === "tasks" ? "bg-white/20 text-white" : "bg-violet-500/30 text-violet-300"
+              <span className={`sm:static absolute top-1 right-1 px-1 sm:px-1.5 rounded-full text-[9px] sm:text-[10px] font-mono font-bold shrink-0 leading-tight ${
+                activeTab === "tasks" ? "bg-white/25 text-white" : "bg-violet-500/30 text-violet-300"
               }`}>
                 {pendingTasksCount}
               </span>
@@ -184,36 +194,33 @@ export default function WelBuddyWorkspace() {
           <button
             type="button"
             onClick={() => handleTabSwitch("routine")}
-            className={`py-2 px-1 sm:px-3 rounded-xl font-bold text-[11px] sm:text-xs md:text-sm flex items-center justify-center gap-1 sm:gap-2 transition-all min-w-0 touch-manipulation ${
+            className={`py-1.5 sm:py-2 px-1 sm:px-3 rounded-xl font-bold text-[10px] sm:text-xs md:text-sm flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 transition-all min-w-0 touch-manipulation ${
               activeTab === "routine"
                 ? "bg-gradient-to-r from-violet-600 to-purple-600 text-white shadow-md shadow-violet-600/30"
                 : "text-gray-400 hover:text-white hover:bg-white/5"
             }`}
           >
-            <Calendar size={14} className={`shrink-0 ${activeTab === "routine" ? "text-teal-300" : "text-gray-400"}`} />
-            <span className="truncate">
-              <span className="inline sm:hidden">Routine</span>
-              <span className="hidden sm:inline">Routine</span>
-            </span>
+            <Calendar size={15} className={`shrink-0 ${activeTab === "routine" ? "text-teal-300" : "text-gray-400"}`} />
+            <span className="truncate max-w-full leading-tight">Routine</span>
           </button>
 
           <button
             type="button"
             onClick={() => handleTabSwitch("audio")}
-            className={`py-2 px-1 sm:px-3 rounded-xl font-bold text-[11px] sm:text-xs md:text-sm flex items-center justify-center gap-1 sm:gap-2 transition-all min-w-0 touch-manipulation ${
+            className={`relative py-1.5 sm:py-2 px-1 sm:px-3 rounded-xl font-bold text-[10px] sm:text-xs md:text-sm flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 transition-all min-w-0 touch-manipulation ${
               activeTab === "audio"
                 ? "bg-gradient-to-r from-violet-600 to-purple-600 text-white shadow-md shadow-violet-600/30"
                 : "text-gray-400 hover:text-white hover:bg-white/5"
             }`}
           >
-            <Mic size={14} className={`shrink-0 ${activeTab === "audio" ? "text-teal-300" : "text-gray-400"}`} />
-            <span className="truncate">
+            <Mic size={15} className={`shrink-0 ${activeTab === "audio" ? "text-teal-300" : "text-gray-400"}`} />
+            <span className="truncate max-w-full leading-tight">
               <span className="inline sm:hidden">Audio</span>
               <span className="hidden sm:inline">Audio &amp; Notes</span>
             </span>
             {notesCount > 0 && (
-              <span className={`px-1.5 py-0.2 rounded-full text-[9px] sm:text-[10px] font-mono font-bold shrink-0 ${
-                activeTab === "audio" ? "bg-white/20 text-white" : "bg-teal-500/30 text-teal-300"
+              <span className={`sm:static absolute top-1 right-1 px-1 sm:px-1.5 rounded-full text-[9px] sm:text-[10px] font-mono font-bold shrink-0 leading-tight ${
+                activeTab === "audio" ? "bg-white/25 text-white" : "bg-teal-500/30 text-teal-300"
               }`}>
                 {notesCount}
               </span>
@@ -223,7 +230,7 @@ export default function WelBuddyWorkspace() {
       </div>
 
       {/* Main Tab View */}
-      <div className="flex-1 overflow-hidden relative">
+      <div className="flex-1 min-h-0 overflow-hidden relative">
         <AnimatePresence mode="wait">
           {activeTab === "chat" && (
             <motion.div
@@ -232,7 +239,7 @@ export default function WelBuddyWorkspace() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.18 }}
-              className="h-full"
+              className="h-full min-h-0"
             >
               <ChatInterface 
                 injectedPrompt={injectedChatPrompt} 
@@ -249,7 +256,7 @@ export default function WelBuddyWorkspace() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.18 }}
-              className="h-full"
+              className="h-full min-h-0"
             >
               <WelBuddyTasks onSelectTaskForChat={handleTaskToChat} />
             </motion.div>
@@ -262,7 +269,7 @@ export default function WelBuddyWorkspace() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.18 }}
-              className="h-full"
+              className="h-full min-h-0"
             >
               <WelBuddyScheduler onOptimizeInChat={handleTaskToChat} />
             </motion.div>
@@ -275,7 +282,7 @@ export default function WelBuddyWorkspace() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.18 }}
-              className="h-full"
+              className="h-full min-h-0"
             >
               <WelBuddyAudioNotes onSwitchToTasks={() => handleTabSwitch("tasks")} />
             </motion.div>

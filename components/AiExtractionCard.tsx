@@ -37,23 +37,23 @@ export default function AiExtractionCard({ batch, onSwitchTab }: AiExtractionCar
   if (totalCount === 0) return null;
 
   return (
-    <div className="mt-3.5 mb-1 w-full rounded-2xl bg-gradient-to-br from-[#12112a] via-[#151230] to-[#0d0d1e] border border-violet-500/30 p-3.5 shadow-[0_4px_25px_rgba(124,58,237,0.18)] transition-all">
+    <div className="mt-3 mb-1 w-full min-w-0 overflow-hidden rounded-2xl bg-gradient-to-br from-[#12112a] via-[#151230] to-[#0d0d1e] border border-violet-500/30 p-3 sm:p-3.5 shadow-[0_4px_25px_rgba(124,58,237,0.18)] transition-all">
       {/* Top Banner */}
-      <div className="flex items-center justify-between gap-2 cursor-pointer select-none" onClick={() => setIsExpanded(!isExpanded)}>
-        <div className="flex items-center gap-2">
-          <div className="p-1.5 rounded-lg bg-gradient-to-tr from-violet-600 to-teal-500 text-white shadow-sm">
+      <div className="flex items-start sm:items-center justify-between gap-2 cursor-pointer select-none min-w-0" onClick={() => setIsExpanded(!isExpanded)}>
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          <div className="p-1.5 rounded-lg bg-gradient-to-tr from-violet-600 to-teal-500 text-white shadow-sm shrink-0">
             <Sparkles size={14} className="animate-spin-slow" />
           </div>
-          <div>
-            <div className="flex items-center gap-1.5">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-xs font-bold text-white tracking-wide">
                 AI Autonomous Extraction
               </span>
-              <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[9px] font-mono font-bold uppercase">
+              <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[9px] font-mono font-bold uppercase shrink-0">
                 Auto-Saved
               </span>
             </div>
-            <p className="text-[11px] text-gray-400 mt-0.5 line-clamp-1">
+            <p className="text-[11px] text-gray-400 mt-0.5 line-clamp-2 sm:line-clamp-1">
               Separated into your Hub: {notesCount > 0 && `${notesCount} Note `}
               {tasksCount > 0 && `• ${tasksCount} Task `}
               {routinesCount > 0 && `• ${routinesCount} Routine `}
@@ -64,7 +64,7 @@ export default function AiExtractionCard({ batch, onSwitchTab }: AiExtractionCar
 
         <button
           type="button"
-          className="p-1 rounded-lg text-gray-400 hover:text-white bg-white/5 hover:bg-white/10 transition-colors"
+          className="p-1 rounded-lg text-gray-400 hover:text-white bg-white/5 hover:bg-white/10 transition-colors shrink-0"
           aria-label={isExpanded ? "Collapse" : "Expand"}
         >
           {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
@@ -122,7 +122,7 @@ export default function AiExtractionCard({ batch, onSwitchTab }: AiExtractionCar
             className="mt-3 pt-3 border-t border-white/10 space-y-3"
           >
             {/* Filter Tabs */}
-            <div className="flex items-center gap-1 bg-black/40 p-1 rounded-xl text-[10px] w-fit">
+            <div className="flex flex-wrap items-center gap-1 bg-black/40 p-1 rounded-xl text-[10px] max-w-full">
               <button
                 type="button"
                 onClick={() => setActiveFilter("all")}
@@ -265,10 +265,10 @@ export default function AiExtractionCard({ batch, onSwitchTab }: AiExtractionCar
                   )}
                 </div>
                 {batch.routines.map((r) => (
-                  <div key={r.id} className="p-2 rounded-xl bg-white/[0.04] border border-blue-500/20 text-xs flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <span className="text-white font-medium block truncate">{r.title}</span>
-                      <span className="text-gray-400 text-[10px]">{r.description}</span>
+                  <div key={r.id} className="p-2 rounded-xl bg-white/[0.04] border border-blue-500/20 text-xs flex items-start justify-between gap-2 min-w-0">
+                    <div className="min-w-0 flex-1">
+                      <span className="text-white font-medium block break-words">{r.title}</span>
+                      <span className="text-gray-400 text-[10px] block break-words">{r.description}</span>
                     </div>
                     <span className="px-2 py-0.5 rounded-md bg-blue-500/20 text-blue-300 font-mono text-[10px] shrink-0 font-bold">
                       {r.time}

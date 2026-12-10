@@ -271,33 +271,33 @@ export default function WelBuddyScheduler({
   };
 
   const completedCount = blocks.filter((b) => b.completed).length;
-  const progressPercent = Math.round((completedCount / blocks.length) * 100);
+  const progressPercent = blocks.length > 0 ? Math.round((completedCount / blocks.length) * 100) : 0;
 
   return (
-    <div className="flex flex-col h-full w-full max-w-4xl mx-auto px-2 py-3 overflow-y-auto no-scrollbar">
+    <div className="h-full w-full max-w-4xl mx-auto px-1 sm:px-2 py-2 sm:py-3 overflow-y-auto overflow-x-hidden no-scrollbar pb-20 sm:pb-10">
       {/* Top Banner */}
-      <div className="bg-[#111127] border border-white/10 rounded-2xl p-4 md:p-5 mb-5 shadow-lg relative overflow-hidden">
+      <div className="bg-[#111127] border border-white/10 rounded-2xl p-3.5 sm:p-5 mb-4 sm:mb-5 shadow-lg relative overflow-hidden">
         <div className="absolute top-0 right-0 w-48 h-48 bg-teal-500/10 rounded-full blur-3xl pointer-events-none" />
 
-        <div className="flex flex-wrap items-center justify-between gap-4 relative z-10">
-          <div>
-            <div className="flex items-center gap-2 mb-1">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 relative z-10 min-w-0">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2 mb-1">
               <span className="px-2.5 py-0.5 rounded-full bg-teal-500/20 border border-teal-500/30 text-teal-300 font-mono text-[10px] font-bold uppercase tracking-wider">
                 WelBuddy Circadian Scheduler
               </span>
               <span className="text-gray-400 text-xs">
-                • {completedCount}/{blocks.length} Completed
+                &bull; {completedCount}/{blocks.length} Completed
               </span>
             </div>
-            <h2 className="text-xl md:text-2xl font-black text-white tracking-tight flex items-center gap-2">
+            <h2 className="text-lg sm:text-2xl font-black text-white tracking-tight leading-tight">
               Circadian &amp; Executive Timeblocking
             </h2>
-            <p className="text-gray-400 text-xs md:text-sm mt-0.5">
+            <p className="text-gray-400 text-xs sm:text-sm mt-1 leading-relaxed">
               Synchronizing 90-minute ultradian business flow with biological circadian anchors.
             </p>
           </div>
 
-          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full sm:w-auto">
+          <div className="grid grid-cols-2 sm:flex sm:flex-nowrap items-center gap-2 w-full sm:w-auto shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -305,30 +305,30 @@ export default function WelBuddyScheduler({
                   window.dispatchEvent(new CustomEvent("welbuddy_open_notifications_modal"));
                 }
               }}
-              className="flex-1 sm:flex-initial justify-center px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 hover:text-white font-bold text-xs flex items-center gap-1.5 transition-all shadow-sm touch-manipulation min-h-[40px]"
+              className="justify-center px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 hover:text-white font-bold text-xs flex items-center gap-1.5 transition-all shadow-sm touch-manipulation min-h-[40px]"
               title="Configure Lock-Screen & Routine Reminders"
             >
-              <Bell size={14} className="text-teal-400" />
-              <span>Lock-Screen Alarms</span>
+              <Bell size={14} className="text-teal-400 shrink-0" />
+              <span className="truncate">Lock Alarms</span>
             </button>
 
             <button
               type="button"
               onClick={handleExportICS}
-              className="flex-1 sm:flex-initial justify-center px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white font-bold text-xs flex items-center gap-1.5 transition-all shadow-sm touch-manipulation min-h-[40px]"
+              className="justify-center px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white font-bold text-xs flex items-center gap-1.5 transition-all shadow-sm touch-manipulation min-h-[40px]"
               title="Download standard .ics file for Apple Calendar, Google Calendar, or Outlook"
             >
-              {copiedCalendar ? <Check size={14} className="text-teal-400" /> : <Download size={14} />}
-              <span>{copiedCalendar ? "Exported!" : "Export Calendar (.ics)"}</span>
+              {copiedCalendar ? <Check size={14} className="text-teal-400 shrink-0" /> : <Download size={14} className="shrink-0" />}
+              <span className="truncate">{copiedCalendar ? "Exported!" : "Export .ics"}</span>
             </button>
 
             {onOptimizeInChat && (
               <button
                 type="button"
                 onClick={handleTriggerOptimize}
-                className="flex-1 sm:flex-initial justify-center px-3 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-bold text-xs flex items-center gap-1.5 transition-all shadow-md shadow-violet-600/30 touch-manipulation min-h-[40px]"
+                className="col-span-2 sm:col-span-1 justify-center px-3 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-bold text-xs flex items-center gap-1.5 transition-all shadow-md shadow-violet-600/30 touch-manipulation min-h-[40px]"
               >
-                <Sparkles size={14} className="text-teal-300" />
+                <Sparkles size={14} className="text-teal-300 shrink-0" />
                 <span>Optimize with AI</span>
               </button>
             )}
@@ -336,8 +336,8 @@ export default function WelBuddyScheduler({
         </div>
 
         {/* Progress Bar */}
-        <div className="mt-4 pt-4 border-t border-white/5 flex items-center gap-4">
-          <div className="flex-1 bg-white/5 rounded-full h-2 overflow-hidden border border-white/5">
+        <div className="mt-3.5 pt-3.5 border-t border-white/5 flex items-center gap-3 relative z-10">
+          <div className="flex-1 bg-white/5 rounded-full h-2 overflow-hidden border border-white/5 min-w-0">
             <motion.div
               initial={{ width: 0 }}
               animate={{ width: `${progressPercent}%` }}
@@ -352,7 +352,7 @@ export default function WelBuddyScheduler({
       </div>
 
       {/* Routine Timeline */}
-      <div className="space-y-3.5 flex-1 pb-16">
+      <div className="space-y-3.5">
         {blocks.map((b, index) => {
           return (
             <motion.div
@@ -360,18 +360,19 @@ export default function WelBuddyScheduler({
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: index * 0.04 }}
-              className={`p-4 md:p-5 rounded-2xl border transition-all ${
+              className={`p-3.5 sm:p-5 rounded-2xl border transition-all min-w-0 overflow-hidden ${
                 b.completed
                   ? "bg-[#111127]/40 border-white/5 opacity-65"
                   : "bg-[#111127] border-white/10 hover:border-violet-500/40 shadow-sm"
               }`}
             >
-              <div className="flex items-start gap-3.5">
+              <div className="flex items-start gap-3 min-w-0">
                 {/* Time Indicator & Checkbox */}
                 <button
                   type="button"
                   onClick={() => handleToggleBlock(b.id)}
-                  className="mt-0.5 shrink-0"
+                  aria-label={b.completed ? "Mark block incomplete" : "Mark block complete"}
+                  className="mt-0.5 shrink-0 touch-manipulation"
                 >
                   {b.completed ? (
                     <div className="w-5 h-5 rounded-md bg-teal-500/20 border border-teal-400/60 flex items-center justify-center text-teal-300">
@@ -384,8 +385,8 @@ export default function WelBuddyScheduler({
 
                 {/* Block Content */}
                 <div className="flex-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2 mb-1.5">
-                    <span className="px-2.5 py-0.5 rounded-md bg-white/5 border border-white/10 text-white font-mono font-bold text-xs">
+                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 mb-1.5">
+                    <span className="px-2 py-0.5 rounded-md bg-white/5 border border-white/10 text-white font-mono font-bold text-xs">
                       {b.time}
                     </span>
 
@@ -410,25 +411,25 @@ export default function WelBuddyScheduler({
                     </span>
 
                     {isExerciseTask(b.title, b.description) && (
-                      <span className="px-2 py-0.5 rounded-md text-[10px] font-bold font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
-                        🏋️ In WelBuddy Tasks
+                      <span className="px-2 py-0.5 rounded-md text-[10px] font-bold font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 inline-flex items-center gap-1">
+                        🏋️ Synced Task
                       </span>
                     )}
 
-                    <span className="text-[10px] font-mono text-gray-400 ml-auto">
+                    <span className="text-[10px] font-mono text-gray-400 ml-auto shrink-0">
                       {b.durationMinutes} mins
                     </span>
                   </div>
 
                   <h3
-                    className={`text-sm md:text-base font-bold leading-snug ${
+                    className={`text-sm sm:text-base font-bold leading-snug break-words ${
                       b.completed ? "line-through text-gray-500" : "text-white"
                     }`}
                   >
                     {b.title}
                   </h3>
 
-                  <p className="text-gray-400 text-xs md:text-sm mt-1 leading-relaxed">
+                  <p className="text-gray-400 text-xs sm:text-sm mt-1 leading-relaxed break-words">
                     {b.description}
                   </p>
                 </div>

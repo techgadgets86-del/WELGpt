@@ -1,25 +1,26 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Bell,
   X,
-  Smartphone,
-  ShieldCheck,
-  CheckCircle2,
-  AlertCircle,
   Clock,
-  Sparkles,
   Zap,
   Moon,
   Droplets,
   Dumbbell,
-  ArrowRight,
   Share2,
   Lock,
+  CheckCircle2,
 } from "lucide-react";
 import { useAdvancedNotifications } from "@/lib/useAdvancedNotifications";
+
+const subscribeNoop = () => () => {};
+
+const GLASS_GRAIN_SVG =
+  "data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E";
 
 interface Props {
   isOpen: boolean;
@@ -27,9 +28,9 @@ interface Props {
 }
 
 export default function AdvancedNotificationModal({ isOpen, onClose }: Props) {
+  const mounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
   const {
     permission,
-    isSubscribed,
     isPWA,
     isIOS,
     preferences,
@@ -44,27 +45,48 @@ export default function AdvancedNotificationModal({ isOpen, onClose }: Props) {
 
   // Handle test countdown
   useEffect(() => {
-    let timer: NodeJS.Timeout;
-    if (countdown !== null && countdown > 0) {
-      timer = setTimeout(() => {
-        setCountdown(countdown - 1);
-      }, 1000);
-    } else if (countdown === 0) {
-      setCountdown(null);
-      setTestResult("Alert dispatched! Check your lock screen now.");
-      setTimeout(() => setTestResult(null), 8000);
+    if (countdown === null) return;
+    if (countdown > 0) {
+      const timer = setTimeout(() => setCountdown(countdown - 1), 1000);
+      return () => clearTimeout(timer);
     }
-    return () => clearTimeout(timer);
+    const doneTimer = setTimeout(() => {
+      setCountdown(null);
+      setTestResult("Alert dispatched. Check your lock screen.");
+    }, 0);
+    return () => clearTimeout(doneTimer);
   }, [countdown]);
+
+  // Auto-clear toast message
+  useEffect(() => {
+    if (!testResult) return;
+    const t = setTimeout(() => setTestResult(null), 6000);
+    return () => clearTimeout(t);
+  }, [testResult]);
+
+  // Lock body scroll and close on Escape while popup menu is open
+  useEffect(() => {
+    if (!isOpen || typeof document === "undefined") return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isOpen, onClose]);
 
   const handleStartTest = async () => {
     setTestResult(null);
     setCountdown(5);
     try {
       await triggerLockScreenTest(5);
-    } catch (e: any) {
+    } catch (e: unknown) {
       setCountdown(null);
-      setTestResult(e?.message || "Failed to trigger test.");
+      setTestResult(e instanceof Error ? e.message : "Failed to trigger test.");
     }
   };
 
@@ -72,7 +94,12 @@ export default function AdvancedNotificationModal({ isOpen, onClose }: Props) {
     setIsActivating(true);
     try {
       const res = await enableNotifications();
-      if (!res.success && res.error) {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("welbuddy_notifications_status_changed"));
+      }
+      if (res.success) {
+        setTestResult("Lock-screen alerts active even when the app is closed.");
+      } else if (res.error) {
         setTestResult(res.error);
       }
     } finally {
@@ -80,361 +107,370 @@ export default function AdvancedNotificationModal({ isOpen, onClose }: Props) {
     }
   };
 
-  if (!isOpen) return null;
+  if (!mounted || !isOpen) return null;
 
   const isGranted = permission === "granted";
   const isDenied = permission === "denied";
 
-  return (
+  const content = (
     <AnimatePresence>
-      <div className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md overflow-y-auto">
+      <motion.div
+        key="glass-notif-backdrop"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: 0.16 }}
+        onClick={onClose}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Notification Settings"
+        className="fixed inset-0 z-[9999] bg-slate-950/55 backdrop-blur-md flex items-center justify-center md:items-start md:justify-end p-3 sm:p-5 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+      >
         <motion.div
-          initial={{ opacity: 0, scale: 0.95, y: 20 }}
+          key="glass-notif-panel"
+          initial={{ opacity: 0, scale: 0.96, y: -10 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.95, y: 20 }}
-          transition={{ type: "spring", stiffness: 350, damping: 30 }}
-          className="relative w-full max-w-lg bg-[#0e0e24] border border-white/15 rounded-3xl shadow-2xl p-5 sm:p-7 text-white my-auto max-h-[90vh] overflow-y-auto"
+          exit={{ opacity: 0, scale: 0.96, y: -10 }}
+          transition={{ type: "spring", stiffness: 380, damping: 32 }}
+          onClick={(e) => e.stopPropagation()}
+          className="relative w-full max-w-[420px] max-h-[84dvh] flex flex-col overflow-hidden rounded-[26px] bg-gradient-to-b from-white/[0.14] via-[#131836]/80 to-[#090c1e]/90 backdrop-blur-2xl backdrop-saturate-150 border border-white/20 ring-1 ring-inset ring-white/15 shadow-[0_28px_90px_-14px_rgba(0,0,0,0.85),0_0_45px_rgba(45,212,191,0.14)] text-white md:mt-10 md:mr-2"
         >
-          {/* Header */}
-          <div className="flex items-start justify-between pb-4 border-b border-white/10">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-violet-600 via-indigo-500 to-teal-400 p-[1px] flex items-center justify-center shadow-lg shadow-violet-500/20">
-                <div className="w-full h-full bg-[#0a0a1a] rounded-2xl flex items-center justify-center">
-                  <Bell className="w-6 h-6 text-teal-400 animate-pulse" />
-                </div>
+          {/* Subtle frosted-glass grain texture & specular edge */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 opacity-[0.045] mix-blend-overlay z-0"
+            style={{ backgroundImage: `url("${GLASS_GRAIN_SVG}")` }}
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-0 inset-x-0 h-px bg-gradient-to-r from-transparent via-white/45 to-transparent z-10"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-16 -right-12 w-44 h-44 rounded-full bg-teal-400/20 blur-3xl z-0"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -bottom-16 -left-12 w-44 h-44 rounded-full bg-violet-500/20 blur-3xl z-0"
+          />
+
+          {/* Sticky Glass Header */}
+          <div className="relative z-10 shrink-0 px-4 py-3.5 border-b border-white/15 bg-white/[0.04] flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-white/[0.08] border border-white/20 flex items-center justify-center shrink-0 shadow-inner">
+                <Bell className="w-4 h-4 text-teal-300" />
               </div>
-              <div>
-                <h3 className="text-lg sm:text-xl font-bold tracking-tight text-white flex items-center gap-2">
-                  Lock-Screen Alerts
-                  <span className="text-[10px] uppercase font-semibold px-2 py-0.5 rounded-full bg-teal-500/20 text-teal-300 border border-teal-500/30">
-                    Background
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-sm sm:text-base font-bold tracking-tight text-white">
+                    Notifications
+                  </h3>
+                  <span
+                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                      isGranted
+                        ? "bg-emerald-400/15 text-emerald-300 border-emerald-400/30"
+                        : isDenied
+                        ? "bg-rose-400/15 text-rose-300 border-rose-400/30"
+                        : "bg-amber-400/15 text-amber-200 border-amber-400/30"
+                    }`}
+                  >
+                    {isGranted ? "Active" : isDenied ? "Blocked" : "Off"}
                   </span>
-                </h3>
-                <p className="text-xs text-gray-400">
-                  Sends protocol nudges even when app is closed or phone is locked
+                </div>
+                <p className="text-[11px] text-gray-300/80 truncate">
+                  Background &amp; lock-screen nudges
                 </p>
               </div>
             </div>
+
             <button
+              type="button"
               onClick={onClose}
-              className="p-2 text-gray-400 hover:text-white rounded-xl hover:bg-white/10 transition-colors"
+              aria-label="Close notifications menu"
+              className="p-2 rounded-full bg-white/[0.08] hover:bg-white/20 border border-white/15 text-gray-200 hover:text-white transition-colors shrink-0 min-w-[36px] min-h-[36px] flex items-center justify-center touch-manipulation"
             >
-              <X size={20} />
+              <X size={16} />
             </button>
           </div>
 
-          {/* System Status Banner */}
-          <div className="mt-5 p-4 rounded-2xl bg-white/[0.04] border border-white/10 flex flex-col gap-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-violet-400" />
-                <span className="text-xs font-semibold text-gray-300">Lock-Screen Status</span>
-              </div>
-              <span
-                className={`text-xs px-2.5 py-1 rounded-full font-medium flex items-center gap-1.5 ${
-                  isGranted
-                    ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
-                    : isDenied
-                    ? "bg-rose-500/20 text-rose-300 border border-rose-500/40"
-                    : "bg-amber-500/20 text-amber-300 border border-amber-500/40"
-                }`}
-              >
-                <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    isGranted ? "bg-emerald-400 animate-ping" : isDenied ? "bg-rose-400" : "bg-amber-400"
-                  }`}
-                />
-                {isGranted ? "Active & Ready" : isDenied ? "Blocked in Settings" : "Permission Needed"}
-              </span>
-            </div>
-
-            <p className="text-xs text-gray-300 leading-relaxed">
-              {isGranted
-                ? "Your device is configured. WelBuddy can light up your lock screen for scheduled morning briefs, workouts, and executive resets."
-                : isDenied
-                ? "Notification permissions are denied in your browser settings. To receive lock-screen alerts, tap the lock/settings icon in your address bar and toggle Notifications to Allow."
-                : "Grant lock-screen access so WelBuddy can keep you accountable for your daily routine even when your phone is in your pocket or asleep."}
-            </p>
-
-            {/* iOS Safari PWA note */}
-            {isIOS && !isPWA && (
-              <div className="p-3 rounded-xl bg-violet-950/40 border border-violet-500/30 flex items-start gap-2.5 text-xs text-violet-200">
-                <Share2 className="w-4 h-4 text-violet-400 shrink-0 mt-0.5" />
-                <div>
-                  <strong className="text-white block font-semibold mb-0.5">iPhone Lock Screen Requirement:</strong>
-                  Apple requires Web Apps to be added to the Home Screen for lock-screen push. Tap <span className="underline font-medium">Share</span> in Safari, then select <span className="underline font-medium">'Add to Home Screen'</span>.
-                </div>
-              </div>
-            )}
-
-            {!isGranted && !isDenied && (
-              <button
-                onClick={handleEnable}
-                disabled={isActivating}
-                className="w-full mt-1 py-3 px-4 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-400 hover:to-emerald-400 text-black font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-teal-500/20 transition-all active:scale-[0.98] disabled:opacity-50"
-              >
-                <Bell size={16} />
-                {isActivating ? "Requesting System Access..." : "Enable Lock-Screen Access"}
-              </button>
-            )}
-          </div>
-
-          {/* Test on Locked Screen Tool */}
-          <div className="mt-5 p-4 rounded-2xl bg-gradient-to-br from-violet-950/40 via-indigo-950/30 to-[#0e0e24] border border-violet-500/30">
-            <div className="flex items-center justify-between mb-2">
-              <h4 className="text-sm font-bold text-white flex items-center gap-2">
-                <Smartphone className="w-4 h-4 text-violet-400" />
-                Test on Locked Phone
-              </h4>
-              <span className="text-[11px] text-gray-400">5-second delay</span>
-            </div>
-            <p className="text-xs text-gray-300 mb-3 leading-relaxed">
-              Click below, then <strong>lock your phone screen immediately</strong> with the power button. Your screen will light up with a WelBuddy protocol alert in 5 seconds.
-            </p>
-
-            {countdown !== null ? (
-              <div className="p-4 rounded-xl bg-violet-900/60 border border-violet-400/50 flex flex-col items-center justify-center text-center gap-2">
-                <div className="text-3xl font-black text-teal-300 animate-bounce">{countdown}s</div>
-                <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                  <Lock size={14} className="text-amber-300" />
-                  PRESS YOUR PHONE POWER BUTTON NOW!
-                </div>
-                <p className="text-[11px] text-gray-300">
-                  Screen will wake up when the countdown reaches 0.
-                </p>
-              </div>
-            ) : (
-              <button
-                onClick={handleStartTest}
-                className="w-full py-2.5 px-4 rounded-xl bg-white/10 hover:bg-white/15 border border-white/20 text-white font-semibold text-xs flex items-center justify-center gap-2 transition-all active:scale-[0.98]"
-              >
-                <Zap size={14} className="text-amber-400" />
-                Send Test Lock-Screen Alert (5s)
-              </button>
-            )}
-
-            {testResult && (
-              <div className="mt-2.5 p-2.5 rounded-xl bg-teal-950/50 border border-teal-500/30 text-teal-300 text-xs flex items-center gap-2">
-                <CheckCircle2 size={14} className="shrink-0" />
-                <span>{testResult}</span>
-              </div>
-            )}
-          </div>
-
-          {/* Lock-Screen Preview Card */}
-          <div className="mt-5">
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-gray-400 mb-2 flex items-center gap-1.5">
-              <Lock size={12} />
-              Lock Screen Banner Preview
-            </h4>
-            <div className="p-3.5 rounded-2xl bg-black/60 border border-white/10 backdrop-blur-xl shadow-inner">
-              <div className="flex items-center justify-between text-[11px] text-gray-400 mb-1.5">
-                <div className="flex items-center gap-1.5">
-                  <div className="w-3.5 h-3.5 rounded-full bg-teal-400 flex items-center justify-center text-[9px] font-bold text-black">
-                    W
-                  </div>
-                  <span className="font-semibold text-gray-200">WELBUDDY</span>
-                  <span>•</span>
-                  <span>Now</span>
-                </div>
-              </div>
-              <div className="text-xs font-bold text-white mb-0.5">
-                Executive Focus & Kinetic Activation ⚡
-              </div>
-              <p className="text-[11px] text-gray-300 leading-snug">
-                Anaerobic threshold sprint & posture reset scheduled. Tap to open your routine.
+          {/* Scrollable Glass Body */}
+          <div className="relative z-10 flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-3.5 space-y-3 no-scrollbar">
+            {/* Compact Status & Activation Card */}
+            <div className="p-3.5 rounded-2xl bg-white/[0.07] border border-white/15 space-y-2.5 shadow-inner">
+              <p className="text-xs text-gray-200 leading-relaxed">
+                {isGranted
+                  ? "System alerts are enabled. Scheduled protocols will arrive even when WelBuddy is closed or your screen is locked."
+                  : isDenied
+                  ? "Notifications are blocked in browser settings. Tap the site settings icon in your address bar and allow Notifications."
+                  : "Allow notifications so WelBuddy can nudge your morning brief, focus sprint, and evening unwind while the app is off."}
               </p>
-              <div className="mt-2 pt-2 border-t border-white/10 flex gap-2">
-                <span className="px-2.5 py-1 rounded-lg bg-white/10 text-[10px] font-semibold text-teal-300">
-                  Open Routine ⚡
-                </span>
-                <span className="px-2.5 py-1 rounded-lg bg-white/10 text-[10px] font-semibold text-gray-300">
-                  View Tasks 📋
-                </span>
-              </div>
-            </div>
-          </div>
 
-          {/* Notification Schedule Automation */}
-          <div className="mt-5 pt-4 border-t border-white/10 space-y-3">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-2">
-              Automated Alert Channels
-            </h4>
+              {isIOS && !isPWA && (
+                <div className="p-2.5 rounded-xl bg-violet-500/15 border border-violet-400/30 flex items-start gap-2 text-[11px] text-violet-100 leading-relaxed">
+                  <Share2 className="w-4 h-4 text-teal-300 shrink-0 mt-0.5" />
+                  <span>
+                    <strong className="text-white">iPhone / iPad:</strong> Tap{" "}
+                    <span className="underline">Share</span> &rarr;{" "}
+                    <span className="underline">Add to Home Screen</span>, then open from your Home Screen and tap Enable.
+                  </span>
+                </div>
+              )}
 
-            {/* 1. Morning Briefing */}
-            <div className="flex items-center justify-between p-3 rounded-xl bg-white/[0.03] border border-white/5">
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-amber-500/10 text-amber-400">
-                  <Zap size={16} />
-                </div>
-                <div>
-                  <div className="text-xs font-semibold text-white">Morning Kinetic Activation</div>
-                  <div className="text-[11px] text-gray-400">Executive brief & daily goals</div>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="time"
-                  value={preferences.morningTime}
-                  onChange={(e) => updatePreferences({ morningTime: e.target.value })}
-                  className="bg-black/40 border border-white/15 rounded-lg px-2 py-1 text-xs text-white"
-                />
+              {!isGranted && !isDenied && (
                 <button
-                  onClick={() => updatePreferences({ morningAlert: !preferences.morningAlert })}
-                  className={`w-10 h-6 rounded-full transition-colors relative ${
-                    preferences.morningAlert ? "bg-teal-500" : "bg-gray-700"
-                  }`}
+                  type="button"
+                  onClick={handleEnable}
+                  disabled={isActivating}
+                  className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-teal-400 to-emerald-400 hover:from-teal-300 hover:to-emerald-300 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 shadow-lg shadow-teal-500/20 transition-all active:scale-[0.98] disabled:opacity-60 touch-manipulation"
                 >
-                  <div
-                    className={`w-4 h-4 rounded-full bg-white transition-transform ${
-                      preferences.morningAlert ? "translate-x-5" : "translate-x-1"
-                    }`}
-                  />
+                  <Bell size={14} />
+                  {isActivating ? "Enabling Alerts..." : "Enable Lock-Screen Alerts"}
                 </button>
-              </div>
+              )}
+
+              {isGranted && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  {countdown !== null ? (
+                    <div className="w-full py-2 px-3 rounded-xl bg-teal-500/15 border border-teal-400/35 text-teal-200 text-xs font-semibold flex items-center justify-center gap-2">
+                      <Lock size={13} className="text-teal-300 animate-pulse" />
+                      <span>Lock phone now &bull; {countdown}s</span>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleStartTest}
+                      className="w-full py-2 px-3 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-gray-100 font-semibold text-xs flex items-center justify-center gap-2 transition-colors touch-manipulation"
+                    >
+                      <Zap size={13} className="text-amber-300" />
+                      <span>Send 5s Lock-Screen Test</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {testResult && (
+                <div className="p-2.5 rounded-xl bg-teal-500/15 border border-teal-400/30 text-teal-200 text-[11px] flex items-start gap-2 leading-relaxed">
+                  <CheckCircle2 size={14} className="shrink-0 mt-0.5 text-teal-300" />
+                  <span>{testResult}</span>
+                </div>
+              )}
             </div>
 
-            {/* 2. Routine & Exercise Auto-Sync */}
-            <div className="flex items-center justify-between p-3 rounded-xl bg-white/[0.03] border border-white/5">
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-teal-500/10 text-teal-400">
-                  <Dumbbell size={16} />
-                </div>
-                <div>
-                  <div className="text-xs font-semibold text-white">Routine Exercise Alerts</div>
-                  <div className="text-[11px] text-gray-400">Auto-sync with today's scheduled workouts</div>
-                </div>
-              </div>
-              <button
-                onClick={() => updatePreferences({ routineExercises: !preferences.routineExercises })}
-                className={`w-10 h-6 rounded-full transition-colors relative ${
-                  preferences.routineExercises ? "bg-teal-500" : "bg-gray-700"
-                }`}
-              >
-                <div
-                  className={`w-4 h-4 rounded-full bg-white transition-transform ${
-                    preferences.routineExercises ? "translate-x-5" : "translate-x-1"
-                  }`}
-                />
-              </button>
-            </div>
+            {/* Alert Channels */}
+            <div className="space-y-2">
+              <p className="text-[10px] font-bold uppercase tracking-widest text-gray-300/75 px-1">
+                Scheduled Protocol Channels
+              </p>
 
-            {/* 3. Midday Focus Sprint */}
-            <div className="flex items-center justify-between p-3 rounded-xl bg-white/[0.03] border border-white/5">
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-indigo-500/10 text-indigo-400">
-                  <Clock size={16} />
-                </div>
-                <div>
-                  <div className="text-xs font-semibold text-white">Midday Focus & Posture</div>
-                  <div className="text-[11px] text-gray-400">Break mental fatigue & reset spine</div>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="time"
-                  value={preferences.middayTime}
-                  onChange={(e) => updatePreferences({ middayTime: e.target.value })}
-                  className="bg-black/40 border border-white/15 rounded-lg px-2 py-1 text-xs text-white"
-                />
-                <button
-                  onClick={() => updatePreferences({ middayFocus: !preferences.middayFocus })}
-                  className={`w-10 h-6 rounded-full transition-colors relative ${
-                    preferences.middayFocus ? "bg-teal-500" : "bg-gray-700"
-                  }`}
-                >
-                  <div
-                    className={`w-4 h-4 rounded-full bg-white transition-transform ${
-                      preferences.middayFocus ? "translate-x-5" : "translate-x-1"
-                    }`}
-                  />
-                </button>
-              </div>
-            </div>
-
-            {/* 4. Evening Downregulation */}
-            <div className="flex items-center justify-between p-3 rounded-xl bg-white/[0.03] border border-white/5">
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-violet-500/10 text-violet-400">
-                  <Moon size={16} />
-                </div>
-                <div>
-                  <div className="text-xs font-semibold text-white">Evening Downregulation</div>
-                  <div className="text-[11px] text-gray-400">Parasympathetic calm & sleep prep</div>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="time"
-                  value={preferences.eveningTime}
-                  onChange={(e) => updatePreferences({ eveningTime: e.target.value })}
-                  className="bg-black/40 border border-white/15 rounded-lg px-2 py-1 text-xs text-white"
-                />
-                <button
-                  onClick={() => updatePreferences({ eveningDownregulation: !preferences.eveningDownregulation })}
-                  className={`w-10 h-6 rounded-full transition-colors relative ${
-                    preferences.eveningDownregulation ? "bg-teal-500" : "bg-gray-700"
-                  }`}
-                >
-                  <div
-                    className={`w-4 h-4 rounded-full bg-white transition-transform ${
-                      preferences.eveningDownregulation ? "translate-x-5" : "translate-x-1"
-                    }`}
-                  />
-                </button>
-              </div>
-            </div>
-
-            {/* 5. Hydration Nudges */}
-            <div className="flex items-center justify-between p-3 rounded-xl bg-white/[0.03] border border-white/5">
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-sky-500/10 text-sky-400">
-                  <Droplets size={16} />
-                </div>
-                <div>
-                  <div className="text-xs font-semibold text-white">Hydration & Breathwork</div>
-                  <div className="text-[11px] text-gray-400">
-                    Nervous system resets every {preferences.hydrationFrequencyHours}h
+              {/* 1. Morning Briefing */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 p-3 rounded-2xl bg-white/[0.06] hover:bg-white/[0.09] border border-white/10 transition-colors">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <div className="p-2 rounded-xl bg-amber-400/15 border border-amber-400/20 text-amber-300 shrink-0">
+                    <Zap size={14} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white truncate">Morning Activation</div>
+                    <div className="text-[11px] text-gray-300/75 truncate">Daily brief &amp; top goals</div>
                   </div>
                 </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <select
-                  value={preferences.hydrationFrequencyHours}
-                  onChange={(e) => updatePreferences({ hydrationFrequencyHours: Number(e.target.value) })}
-                  className="bg-black/40 border border-white/15 rounded-lg px-2 py-1 text-xs text-white"
-                >
-                  <option value={1}>1h</option>
-                  <option value={2}>2h</option>
-                  <option value={3}>3h</option>
-                </select>
-                <button
-                  onClick={() => updatePreferences({ hydrationNudges: !preferences.hydrationNudges })}
-                  className={`w-10 h-6 rounded-full transition-colors relative ${
-                    preferences.hydrationNudges ? "bg-teal-500" : "bg-gray-700"
-                  }`}
-                >
-                  <div
-                    className={`w-4 h-4 rounded-full bg-white transition-transform ${
-                      preferences.hydrationNudges ? "translate-x-5" : "translate-x-1"
-                    }`}
+                <div className="flex items-center gap-2 shrink-0 ml-auto">
+                  <input
+                    type="time"
+                    aria-label="Morning notification time"
+                    value={preferences.morningTime}
+                    onChange={(e) => updatePreferences({ morningTime: e.target.value })}
+                    className="bg-white/[0.08] border border-white/15 rounded-lg px-2 py-1 text-[11px] text-white [color-scheme:dark]"
                   />
-                </button>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={preferences.morningAlert}
+                    aria-label="Toggle morning activation notifications"
+                    onClick={() => updatePreferences({ morningAlert: !preferences.morningAlert })}
+                    className={`w-10 h-6 rounded-full transition-colors relative shrink-0 ${
+                      preferences.morningAlert ? "bg-teal-400" : "bg-white/20"
+                    }`}
+                  >
+                    <span
+                      className={`block w-4 h-4 rounded-full bg-white shadow transition-transform ${
+                        preferences.morningAlert ? "translate-x-5" : "translate-x-1"
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+
+              {/* 2. Routine Exercise Sync */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 p-3 rounded-2xl bg-white/[0.06] hover:bg-white/[0.09] border border-white/10 transition-colors">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <div className="p-2 rounded-xl bg-teal-400/15 border border-teal-400/20 text-teal-300 shrink-0">
+                    <Dumbbell size={14} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white truncate">Routine Exercise Alerts</div>
+                    <div className="text-[11px] text-gray-300/75 truncate">Syncs with scheduled workouts</div>
+                  </div>
+                </div>
+                <div className="flex items-center shrink-0 ml-auto">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={preferences.routineExercises}
+                    aria-label="Toggle routine exercise alerts"
+                    onClick={() => updatePreferences({ routineExercises: !preferences.routineExercises })}
+                    className={`w-10 h-6 rounded-full transition-colors relative shrink-0 ${
+                      preferences.routineExercises ? "bg-teal-400" : "bg-white/20"
+                    }`}
+                  >
+                    <span
+                      className={`block w-4 h-4 rounded-full bg-white shadow transition-transform ${
+                        preferences.routineExercises ? "translate-x-5" : "translate-x-1"
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+
+              {/* 3. Midday Focus */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 p-3 rounded-2xl bg-white/[0.06] hover:bg-white/[0.09] border border-white/10 transition-colors">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <div className="p-2 rounded-xl bg-indigo-400/15 border border-indigo-400/20 text-indigo-300 shrink-0">
+                    <Clock size={14} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white truncate">Midday Focus &amp; Posture</div>
+                    <div className="text-[11px] text-gray-300/75 truncate">Deep-work &amp; spine reset</div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0 ml-auto">
+                  <input
+                    type="time"
+                    aria-label="Midday notification time"
+                    value={preferences.middayTime}
+                    onChange={(e) => updatePreferences({ middayTime: e.target.value })}
+                    className="bg-white/[0.08] border border-white/15 rounded-lg px-2 py-1 text-[11px] text-white [color-scheme:dark]"
+                  />
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={preferences.middayFocus}
+                    aria-label="Toggle midday focus notifications"
+                    onClick={() => updatePreferences({ middayFocus: !preferences.middayFocus })}
+                    className={`w-10 h-6 rounded-full transition-colors relative shrink-0 ${
+                      preferences.middayFocus ? "bg-teal-400" : "bg-white/20"
+                    }`}
+                  >
+                    <span
+                      className={`block w-4 h-4 rounded-full bg-white shadow transition-transform ${
+                        preferences.middayFocus ? "translate-x-5" : "translate-x-1"
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+
+              {/* 4. Evening Downregulation */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 p-3 rounded-2xl bg-white/[0.06] hover:bg-white/[0.09] border border-white/10 transition-colors">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <div className="p-2 rounded-xl bg-violet-400/15 border border-violet-400/20 text-violet-300 shrink-0">
+                    <Moon size={14} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white truncate">Evening Downregulation</div>
+                    <div className="text-[11px] text-gray-300/75 truncate">Vagus unwind &amp; sleep prep</div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0 ml-auto">
+                  <input
+                    type="time"
+                    aria-label="Evening notification time"
+                    value={preferences.eveningTime}
+                    onChange={(e) => updatePreferences({ eveningTime: e.target.value })}
+                    className="bg-white/[0.08] border border-white/15 rounded-lg px-2 py-1 text-[11px] text-white [color-scheme:dark]"
+                  />
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={preferences.eveningDownregulation}
+                    aria-label="Toggle evening downregulation notifications"
+                    onClick={() =>
+                      updatePreferences({ eveningDownregulation: !preferences.eveningDownregulation })
+                    }
+                    className={`w-10 h-6 rounded-full transition-colors relative shrink-0 ${
+                      preferences.eveningDownregulation ? "bg-teal-400" : "bg-white/20"
+                    }`}
+                  >
+                    <span
+                      className={`block w-4 h-4 rounded-full bg-white shadow transition-transform ${
+                        preferences.eveningDownregulation ? "translate-x-5" : "translate-x-1"
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+
+              {/* 5. Hydration Nudges */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 p-3 rounded-2xl bg-white/[0.06] hover:bg-white/[0.09] border border-white/10 transition-colors">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <div className="p-2 rounded-xl bg-sky-400/15 border border-sky-400/20 text-sky-300 shrink-0">
+                    <Droplets size={14} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-white truncate">Hydration &amp; Breathwork</div>
+                    <div className="text-[11px] text-gray-300/75 truncate">
+                      Every {preferences.hydrationFrequencyHours}h reset
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0 ml-auto">
+                  <select
+                    aria-label="Hydration interval"
+                    value={preferences.hydrationFrequencyHours}
+                    onChange={(e) =>
+                      updatePreferences({ hydrationFrequencyHours: Number(e.target.value) })
+                    }
+                    className="bg-white/[0.08] border border-white/15 rounded-lg px-2 py-1 text-[11px] text-white [color-scheme:dark]"
+                  >
+                    <option value={1}>1h</option>
+                    <option value={2}>2h</option>
+                    <option value={3}>3h</option>
+                  </select>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={preferences.hydrationNudges}
+                    aria-label="Toggle hydration nudges"
+                    onClick={() => updatePreferences({ hydrationNudges: !preferences.hydrationNudges })}
+                    className={`w-10 h-6 rounded-full transition-colors relative shrink-0 ${
+                      preferences.hydrationNudges ? "bg-teal-400" : "bg-white/20"
+                    }`}
+                  >
+                    <span
+                      className={`block w-4 h-4 rounded-full bg-white shadow transition-transform ${
+                        preferences.hydrationNudges ? "translate-x-5" : "translate-x-1"
+                      }`}
+                    />
+                  </button>
+                </div>
               </div>
             </div>
           </div>
 
-          {/* Close / Done Button */}
-          <div className="mt-6 pt-3 border-t border-white/10 flex justify-end">
+          {/* Sticky Glass Footer */}
+          <div className="relative z-10 shrink-0 px-4 py-3 border-t border-white/15 bg-white/[0.04] flex items-center justify-between gap-3">
+            <span className="text-[11px] text-gray-300/75">Runs even when closed</span>
             <button
+              type="button"
               onClick={onClose}
-              className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold text-xs transition-colors"
+              className="px-5 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-white font-semibold text-xs transition-colors touch-manipulation"
             >
-              Done & Save Settings
+              Done
             </button>
           </div>
         </motion.div>
-      </div>
+      </motion.div>
     </AnimatePresence>
   );
+
+  return createPortal(content, document.body);
 }

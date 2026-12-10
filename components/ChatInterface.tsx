@@ -98,21 +98,24 @@ export default function ChatInterface({
   const [isPersonalized, setIsPersonalized] = useState(true);
   const [showPremiumModal, setShowPremiumModal] = useState(false);
 
-  // Load persona from profile or localStorage
+  // Load persona and stored extractions after hydration without synchronous setState in effect body
   useEffect(() => {
-    const savedPersona = localStorage.getItem("welbuddy_persona");
-    if (savedPersona === "stoic" || savedPersona === "compassionate" || savedPersona === "operator") {
-      setPersona(savedPersona);
-    }
-    const savedExtractions = localStorage.getItem("welbuddy_chat_extractions");
-    if (savedExtractions) {
-      try {
-        const parsed = JSON.parse(savedExtractions);
-        if (parsed && typeof parsed === "object") {
-          setExtractions(parsed);
-        }
-      } catch (_e) {}
-    }
+    const timer = setTimeout(() => {
+      const savedPersona = localStorage.getItem("welbuddy_persona");
+      if (savedPersona === "stoic" || savedPersona === "compassionate" || savedPersona === "operator") {
+        setPersona(savedPersona);
+      }
+      const savedExtractions = localStorage.getItem("welbuddy_chat_extractions");
+      if (savedExtractions) {
+        try {
+          const parsed = JSON.parse(savedExtractions);
+          if (parsed && typeof parsed === "object") {
+            setExtractions(parsed);
+          }
+        } catch {}
+      }
+    }, 0);
+    return () => clearTimeout(timer);
   }, []);
 
   const handlePersonaChange = (newPersona: WelBuddyPersona) => {
@@ -143,19 +146,21 @@ export default function ChatInterface({
     }
   });
 
-  // Load chat history on mount
+  // Load chat history after mount without synchronous setState in effect body
   useEffect(() => {
     const saved = localStorage.getItem("welgpt_chat_history");
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        if (parsed.length > 0) {
+    if (!saved) return;
+    try {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const timer = setTimeout(() => {
           setMessages(parsed);
           setLoadedSessionCount(parsed.length);
-        }
-      } catch (e) {
-        console.error("Failed to parse chat history");
+        }, 0);
+        return () => clearTimeout(timer);
       }
+    } catch {
+      console.error("Failed to parse chat history");
     }
   }, [setMessages]);
 
@@ -398,12 +403,12 @@ export default function ChatInterface({
   const lastAssistantContent = messages.filter((m) => m.role === "assistant").pop()?.content || "";
 
   return (
-    <div className="flex flex-col h-full w-full max-w-4xl mx-auto relative z-10 pt-1 sm:pt-2">
+    <div className="flex flex-col h-full min-h-0 w-full max-w-4xl mx-auto relative z-10 pt-0.5 sm:pt-1">
       
       {/* Top WelBuddy Control Strip */}
-      <div className="flex items-center justify-between gap-1.5 sm:gap-3 px-1 sm:px-2 pb-2 sm:pb-3 border-b border-white/5 mb-2 sm:mb-3">
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-1.5 sm:gap-3 px-1 sm:px-2 pb-2 border-b border-white/5 mb-2">
         {/* Status indicator & Voice Agent Launch Button */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <div className="flex items-center gap-1.5 shrink-0">
             <div className="relative flex h-2 w-2 sm:h-2.5 sm:w-2.5">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
@@ -421,7 +426,7 @@ export default function ChatInterface({
               setIsVoiceModeOpen(true);
               startListening();
             }}
-            className="relative flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-gradient-to-r from-teal-500/20 via-violet-600/25 to-purple-600/25 border border-teal-400/35 text-teal-300 hover:text-white hover:border-teal-400/60 transition-all font-bold text-[10px] sm:text-xs shadow-[0_0_15px_rgba(20,184,166,0.2)] group shrink-0 active:scale-95"
+            className="relative flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-xl bg-gradient-to-r from-teal-500/20 via-violet-600/25 to-purple-600/25 border border-teal-400/35 text-teal-300 hover:text-white hover:border-teal-400/60 transition-all font-bold text-[10px] sm:text-xs shadow-[0_0_15px_rgba(20,184,166,0.2)] group shrink-0 active:scale-95 touch-manipulation"
             title="Launch WelBuddy AI Voice Talking Agent"
           >
             <span className="relative flex h-2 w-2">
@@ -429,7 +434,10 @@ export default function ChatInterface({
               <span className="relative inline-flex rounded-full h-2 w-2 bg-teal-400"></span>
             </span>
             <Mic size={12} className="text-teal-400 group-hover:scale-110 transition-transform" />
-            <span className="font-semibold">Voice Agent</span>
+            <span className="font-semibold">
+              <span className="inline sm:hidden">Voice</span>
+              <span className="hidden sm:inline">Voice Agent</span>
+            </span>
           </button>
         </div>
 
@@ -498,13 +506,13 @@ export default function ChatInterface({
       </div>
 
       {/* Chat History / Greeting */}
-      <div className="flex-1 overflow-y-auto pb-6 no-scrollbar flex flex-col">
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden pb-4 no-scrollbar flex flex-col">
         {messages.length === 0 ? (
           <motion.div 
             initial={{ opacity: 0, y: 15 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }} 
-            className="my-auto w-full text-center py-6"
+            className="my-auto w-full text-center py-4 sm:py-6 px-1"
           >
             {/* WelBuddy Avatar Badge */}
             <div className="relative inline-flex items-center justify-center p-3 rounded-2xl mb-4 bg-gradient-to-br from-violet-600/30 via-purple-600/20 to-teal-500/20 border border-violet-500/30 shadow-[0_0_30px_rgba(124,58,237,0.25)]">
@@ -565,7 +573,7 @@ export default function ChatInterface({
             </div>
           </motion.div>
         ) : (
-          <div className="space-y-5 flex-1 flex flex-col justify-end">
+          <div className="space-y-4 py-2">
             <AnimatePresence>
               {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
               {messages.map((msg: any, index: number) => (
@@ -585,8 +593,8 @@ export default function ChatInterface({
                     className={`flex flex-col ${msg.role === "user" ? "items-end" : "items-start"}`}
                   >
                     {/* Message Bubble */}
-                    <div className="group relative max-w-[85%] md:max-w-[78%]">
-                      <div className={`p-4 md:p-5 rounded-2xl text-[1rem] leading-relaxed shadow-lg whitespace-pre-wrap ${
+                    <div className="group relative max-w-[92%] sm:max-w-[82%] min-w-0">
+                      <div className={`p-3 sm:p-4 md:p-5 rounded-2xl text-sm sm:text-[15px] leading-relaxed shadow-lg whitespace-pre-wrap break-words overflow-hidden ${
                         msg.role === "user" 
                           ? "bg-gradient-to-r from-violet-600 to-purple-600 text-white rounded-br-sm" 
                           : "bg-[#111127] text-gray-100 border border-white/10 rounded-bl-sm"
@@ -688,7 +696,7 @@ export default function ChatInterface({
       </div>
 
       {/* WelBuddy Input Bar */}
-      <div className="pt-1.5 sm:pt-2 pb-2 sm:pb-3 relative flex flex-col gap-1.5 sm:gap-2">
+      <div className="shrink-0 pt-1.5 sm:pt-2 pb-1.5 sm:pb-2 relative flex flex-col gap-1.5 sm:gap-2">
         <div className="flex items-center justify-between px-1 sm:px-2">
           <button
             type="button"
