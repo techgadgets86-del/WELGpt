@@ -2,7 +2,7 @@
 // WelGPT / WelBuddy Advanced Service Worker (Lock-Screen & Background Push Engine)
 // ==============================================================================
 
-const CACHE_NAME = 'welbuddy-sw-v2';
+const CACHE_NAME = 'welbuddy-sw-v3';
 const PRECACHE_URLS = [
   '/',
   '/quiz',
