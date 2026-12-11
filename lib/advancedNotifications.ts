@@ -481,9 +481,174 @@ export function saveNotificationPreferences(prefs: Partial<NotificationPreferenc
 }
 
 /**
+ * Display an OS/system notification immediately via Service Worker (or native LocalNotifications / Notification API fallback)
+ */
+export async function showInstantNotification(options: {
+  title: string;
+  body: string;
+  url?: string;
+  tag?: string;
+}): Promise<{ success: boolean; method?: string; error?: string }> {
+  const title = options.title || 'WelBuddy AI Alert';
+  const body = options.body || 'Protocol reminder.';
+  const url = options.url || '/coach';
+  const tag = options.tag || 'welbuddy-instant-' + Date.now();
+
+  if (typeof window === 'undefined') {
+    return { success: false, error: 'Window unavailable' };
+  }
+
+  if (Capacitor.isNativePlatform()) {
+    try {
+      await ensureAndroidNotificationChannel();
+      const { LocalNotifications } = await import('@capacitor/local-notifications');
+      const perm = await LocalNotifications.requestPermissions();
+      if (perm.display !== 'granted') {
+        return { success: false, error: 'Native notification permission denied.' };
+      }
+      await LocalNotifications.schedule({
+        notifications: [
+          {
+            title,
+            body,
+            id: Math.floor(Math.random() * 100000) + 2000,
+            channelId: ANDROID_HIGH_CHANNEL_ID,
+            schedule: { at: new Date(Date.now() + 200), allowWhileIdle: true },
+            extra: { url },
+          },
+        ],
+      });
+      return { success: true, method: 'capacitor_local' };
+    } catch (e: unknown) {
+      return { success: false, error: e instanceof Error ? e.message : 'Native alert failed' };
+    }
+  }
+
+  if (!('Notification' in window) || Notification.permission !== 'granted') {
+    return { success: false, error: 'System notification permission is not granted.' };
+  }
+
+  // Prefer Service Worker registration so OS notification works cleanly on Android Chrome, iOS PWA, & Desktop
+  if ('serviceWorker' in navigator) {
+    try {
+      const reg = await registerServiceWorker();
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(title, {
+          body,
+          icon: '/icon-192.png',
+          badge: '/icon-192.png',
+          tag,
+          data: { url },
+        });
+        return { success: true, method: 'service_worker' };
+      }
+    } catch (swErr) {
+      console.warn('[WelBuddy] reg.showNotification failed, falling back to Notification API:', swErr);
+    }
+  }
+
+  try {
+    const n = new Notification(title, {
+      body,
+      icon: '/icon-192.png',
+      tag,
+    });
+    n.onclick = () => {
+      window.focus();
+      if (url) window.location.assign(url);
+    };
+    return { success: true, method: 'window_notification' };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to display browser notification',
+    };
+  }
+}
+
+/**
+ * Send an immediate notification AND verify live server Web Push connectivity
+ */
+export async function sendInstantTestNotification(
+  userId?: string
+): Promise<{ success: boolean; message: string }> {
+  const perm = getPermissionStatus() === 'granted' ? 'granted' : await requestNotificationPermission();
+  if (perm !== 'granted') {
+    return {
+      success: false,
+      message: 'Notification permission is blocked or not granted yet.',
+    };
+  }
+
+  const tag = 'welbuddy-instant-test-' + Date.now();
+  const title = 'WelBuddy AI • Notifications Active';
+  const body = 'System notifications are working! Scheduled protocols will alert you on time.';
+
+  const localRes = await showInstantNotification({
+    title,
+    body,
+    url: '/coach?tab=tasks',
+    tag,
+  });
+
+  if (Capacitor.isNativePlatform()) {
+    return localRes.success
+      ? { success: true, message: 'Instant alert sent! If no banner appeared, check phone Do Not Disturb.' }
+      : { success: false, message: localRes.error || 'Could not display native notification.' };
+  }
+
+  // Also test remote Web Push endpoint if subscribed
+  const reg = await registerServiceWorker();
+  let activeSub = reg ? await reg.pushManager.getSubscription().catch(() => null) : null;
+  if (!activeSub && isPushManagerSupported()) {
+    const subRes = await subscribeToWebPush(userId).catch(() => null);
+    if (subRes?.success && subRes.subscription) {
+      activeSub = subRes.subscription;
+    }
+  }
+
+  const subPayload = activeSub ? activeSub.toJSON() : getSavedSubscription();
+  if (subPayload && subPayload.endpoint) {
+    try {
+      const serverRes = await fetch('/api/notifications/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        keepalive: true,
+        body: JSON.stringify({
+          subscription: subPayload,
+          delaySeconds: 0,
+          title,
+          message: body,
+          url: '/coach?tab=tasks',
+          tag,
+        }),
+      });
+      if (serverRes.ok) {
+        return {
+          success: true,
+          message: 'Instant alert sent (Local + Web Push server verified)!',
+        };
+      }
+    } catch {
+      // Fallback below
+    }
+  }
+
+  return localRes.success
+    ? {
+        success: true,
+        message: 'Instant local alert sent! Check OS Do Not Disturb / browser notification settings if hidden.',
+      }
+    : {
+        success: false,
+        message: localRes.error || 'Browser blocked notification display.',
+      };
+}
+
+/**
  * Test Lock-Screen Notification with 5-second countdown
- * Works by scheduling via the active Service Worker background thread
- * AND dispatching a high-urgency delayed push from the server so the screen wakes up!
+ * Schedules a local SW/client timer fallback AND dispatches a keepalive server Web Push
+ * deduplicated by a shared tag so the screen wakes reliably even when locked.
  */
 export async function testLockScreenNotification(options?: {
   delaySeconds?: number;
@@ -494,12 +659,12 @@ export async function testLockScreenNotification(options?: {
 }): Promise<{ success: boolean; message: string }> {
   const delaySeconds = options?.delaySeconds ?? 5;
   const delayMs = delaySeconds * 1000;
-  const title = options?.title || 'WelBuddy AI • Lock Screen Active 🔒';
+  const title = options?.title || 'WelBuddy AI • Lock Screen Active';
   const body = options?.message || 'Tap to review your executive tasks & routine exercises.';
   const url = options?.url || '/coach?tab=tasks';
 
   // 1. Ensure permission is granted
-  const perm = await requestNotificationPermission();
+  const perm = getPermissionStatus() === 'granted' ? 'granted' : await requestNotificationPermission();
   if (perm !== 'granted') {
     return {
       success: false,
@@ -535,19 +700,27 @@ export async function testLockScreenNotification(options?: {
       });
       return {
         success: true,
-        message: `Scheduled! Lock your screen now. The notification will arrive in ${delaySeconds} seconds.`,
+        message: `Scheduled! Lock your screen now — alert arrives in ${delaySeconds} seconds.`,
       };
-    } catch (e) {
-      console.warn('[WelBuddy] Native local notification error:', e);
+    } catch (e: unknown) {
+      return {
+        success: false,
+        message: e instanceof Error ? e.message : 'Native local notification failed.',
+      };
     }
   }
 
   const testTag = 'welbuddy-lockscreen-test-' + Date.now();
-
-  // 4. Web Service Worker Background Promise (shared tag deduplicates with server push)
   const reg = await registerServiceWorker();
-  if (reg && reg.active) {
-    reg.active.postMessage({
+  const readyReg =
+    reg ||
+    (typeof navigator !== 'undefined' && 'serviceWorker' in navigator
+      ? await navigator.serviceWorker.ready.catch(() => null)
+      : null);
+
+  // 4. Web Service Worker Background Timer + Client Fallback (deduplicated via testTag)
+  if (readyReg?.active) {
+    readyReg.active.postMessage({
       type: 'SCHEDULE_LOCKSCREEN_NOTIFICATION',
       delayMs: delayMs,
       title: title,
@@ -557,9 +730,13 @@ export async function testLockScreenNotification(options?: {
     });
   }
 
-  // 5. Remote Web Push Server Delay Trigger (Fail-safe for closed apps + automatic 410 recovery)
-  let activeSub = reg ? await reg.pushManager.getSubscription().catch(() => null) : null;
-  if (!activeSub && !Capacitor.isNativePlatform() && isPushManagerSupported()) {
+  setTimeout(() => {
+    showInstantNotification({ title, body, url, tag: testTag }).catch(() => null);
+  }, delayMs + 250);
+
+  // 5. Remote Web Push Server Delay Trigger (keepalive survives immediate screen lock / app switch)
+  let activeSub = readyReg ? await readyReg.pushManager.getSubscription().catch(() => null) : null;
+  if (!activeSub && isPushManagerSupported()) {
     const res = await subscribeToWebPush(options?.userId).catch(() => null);
     if (res?.success && res.subscription) {
       activeSub = res.subscription;
@@ -572,6 +749,7 @@ export async function testLockScreenNotification(options?: {
       const testRes = await fetch('/api/notifications/test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        keepalive: true,
         body: JSON.stringify({
           subscription: subPayload,
           delaySeconds: delaySeconds,
@@ -586,9 +764,10 @@ export async function testLockScreenNotification(options?: {
         await activeSub.unsubscribe().catch(() => null);
         const renewed = await subscribeToWebPush(options?.userId).catch(() => null);
         if (renewed?.success && renewed.subscription) {
-          await fetch('/api/notifications/test', {
+          const retryRes = await fetch('/api/notifications/test', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            keepalive: true,
             body: JSON.stringify({
               subscription: renewed.subscription.toJSON(),
               delaySeconds: delaySeconds,
@@ -597,8 +776,25 @@ export async function testLockScreenNotification(options?: {
               url: url,
               tag: testTag,
             }),
-          }).catch(() => null);
+          });
+          if (retryRes.ok) {
+            return {
+              success: true,
+              message: `Alert delivered via Web Push!`,
+            };
+          }
         }
+      } else if (testRes.ok) {
+        return {
+          success: true,
+          message: `Alert delivered! If hidden, check OS Do Not Disturb / notification settings.`,
+        };
+      } else {
+        const errData = (await testRes.json().catch(() => null)) as { error?: string } | null;
+        return {
+          success: true,
+          message: `Local timer alert fired (server push note: ${errData?.error || testRes.status}).`,
+        };
       }
     } catch (e) {
       console.warn('[WelBuddy] Server test push error:', e);
@@ -607,6 +803,6 @@ export async function testLockScreenNotification(options?: {
 
   return {
     success: true,
-    message: `Lock your phone screen now! Your WelBuddy alert will light up your screen in ${delaySeconds} seconds.`,
+    message: `Local background alert triggered! (Subscribe with "Enable" for offline Web Push wake.)`,
   };
 }

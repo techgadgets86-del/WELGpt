@@ -20,7 +20,9 @@ import { useAdvancedNotifications } from "@/lib/useAdvancedNotifications";
 import {
   checkAndroidExactAlarmStatus,
   openAndroidExactAlarmSettings,
+  sendInstantTestNotification,
 } from "@/lib/advancedNotifications";
+import { useAuth } from "@/lib/AuthContext";
 
 const subscribeNoop = () => () => {};
 
@@ -34,6 +36,7 @@ interface Props {
 
 export default function AdvancedNotificationModal({ isOpen, onClose }: Props) {
   const mounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
+  const { user } = useAuth();
   const {
     permission,
     isPWA,
@@ -48,6 +51,7 @@ export default function AdvancedNotificationModal({ isOpen, onClose }: Props) {
   const [countdown, setCountdown] = useState<number | null>(null);
   const [testResult, setTestResult] = useState<string | null>(null);
   const [isActivating, setIsActivating] = useState(false);
+  const [isTestingNow, setIsTestingNow] = useState(false);
   const [exactAlarmStatus, setExactAlarmStatus] = useState<
     "granted" | "denied" | "prompt" | "not_applicable"
   >("not_applicable");
@@ -63,7 +67,7 @@ export default function AdvancedNotificationModal({ isOpen, onClose }: Props) {
     };
   }, [isOpen, isAndroid]);
 
-  // Handle test countdown
+  // Handle test countdown (server push message sets final status accurately)
   useEffect(() => {
     if (countdown === null) return;
     if (countdown > 0) {
@@ -72,7 +76,6 @@ export default function AdvancedNotificationModal({ isOpen, onClose }: Props) {
     }
     const doneTimer = setTimeout(() => {
       setCountdown(null);
-      setTestResult("Alert dispatched. Check your lock screen.");
     }, 0);
     return () => clearTimeout(doneTimer);
   }, [countdown]);
@@ -103,10 +106,26 @@ export default function AdvancedNotificationModal({ isOpen, onClose }: Props) {
     setTestResult(null);
     setCountdown(5);
     try {
-      await triggerLockScreenTest(5);
+      const res = await triggerLockScreenTest(5);
+      setCountdown(null);
+      setTestResult(res.message);
     } catch (e: unknown) {
       setCountdown(null);
       setTestResult(e instanceof Error ? e.message : "Failed to trigger test.");
+    }
+  };
+
+  const handleTestNow = async () => {
+    if (isTestingNow) return;
+    setIsTestingNow(true);
+    setTestResult(null);
+    try {
+      const res = await sendInstantTestNotification(user?.uid);
+      setTestResult(res.message);
+    } catch (e: unknown) {
+      setTestResult(e instanceof Error ? e.message : "Instant test failed.");
+    } finally {
+      setIsTestingNow(false);
     }
   };
 
@@ -283,21 +302,32 @@ export default function AdvancedNotificationModal({ isOpen, onClose }: Props) {
               )}
 
               {isGranted && (
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="space-y-2 pt-1">
                   {countdown !== null ? (
                     <div className="w-full py-2 px-3 rounded-xl bg-teal-500/15 border border-teal-400/35 text-teal-200 text-xs font-semibold flex items-center justify-center gap-2">
                       <Lock size={13} className="text-teal-300 animate-pulse" />
                       <span>Lock phone now &bull; {countdown}s</span>
                     </div>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={handleStartTest}
-                      className="w-full py-2 px-3 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-gray-100 font-semibold text-xs flex items-center justify-center gap-2 transition-colors touch-manipulation"
-                    >
-                      <Zap size={13} className="text-amber-300" />
-                      <span>Send 5s Lock-Screen Test</span>
-                    </button>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={handleTestNow}
+                        disabled={isTestingNow}
+                        className="py-2 px-3 rounded-xl bg-teal-400/15 hover:bg-teal-400/25 border border-teal-400/35 text-teal-200 font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors touch-manipulation disabled:opacity-60"
+                      >
+                        <Bell size={13} className="text-teal-300 shrink-0" />
+                        <span>{isTestingNow ? "Sending..." : "Test Now"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleStartTest}
+                        className="py-2 px-3 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-gray-100 font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors touch-manipulation"
+                      >
+                        <Zap size={13} className="text-amber-300 shrink-0" />
+                        <span>5s Lock Test</span>
+                      </button>
+                    </div>
                   )}
                 </div>
               )}

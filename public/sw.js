@@ -2,7 +2,7 @@
 // WelGPT / WelBuddy Advanced Service Worker (Lock-Screen & Background Push Engine)
 // ==============================================================================
 
-const CACHE_NAME = 'welbuddy-sw-v5';
+const CACHE_NAME = 'welbuddy-sw-v6';
 const PRECACHE_URLS = [
   '/',
   '/quiz',
@@ -41,7 +41,7 @@ self.addEventListener('activate', (event) => {
       )
       .then(() => self.clients.claim())
       .then(() => {
-        console.log('[WelBuddy SW] Active and controlling clients (v5)');
+        console.log('[WelBuddy SW] Active and controlling clients (v6)');
       })
   );
 });
@@ -106,6 +106,32 @@ self.addEventListener('fetch', (event) => {
   }
 });
 
+async function showNotificationSafe(title, options) {
+  const safeTag = options?.tag || 'welbuddy-alert-' + Date.now();
+  try {
+    await self.registration.showNotification(title, {
+      ...options,
+      tag: safeTag,
+    });
+    return true;
+  } catch (err) {
+    console.warn('[WelBuddy SW] Retrying showNotification with minimal options:', err);
+    try {
+      await self.registration.showNotification(title, {
+        body: options?.body || 'Protocol reminder.',
+        icon: '/icon-192.png',
+        badge: '/icon-192.png',
+        tag: safeTag,
+        data: options?.data || { url: '/coach' },
+      });
+      return true;
+    } catch (fallbackErr) {
+      console.error('[WelBuddy SW] Notification display failed:', fallbackErr);
+      return false;
+    }
+  }
+}
+
 // 3. Push Event: Triggers when the phone is locked or app is closed (Apple APNs + Android FCM safe)
 self.addEventListener('push', (event) => {
   let data = {};
@@ -122,11 +148,11 @@ self.addEventListener('push', (event) => {
   const url = data.url || '/coach?tab=tasks';
   const tag = data.tag || 'welbuddy-alert-' + Date.now();
 
-  // Avoid passing undefined properties so Safari / APNs Web Push renders reliably
+  // Keep options compatible with Chrome Android (maxActions: 2), Edge, and Safari APNs
   const options = {
     body,
-    icon: data.icon || '/logo-icon.png',
-    badge: data.badge || '/logo-icon.png',
+    icon: data.icon || '/icon-192.png',
+    badge: data.badge || '/icon-192.png',
     tag,
     renotify: true,
     requireInteraction: true,
@@ -140,7 +166,6 @@ self.addEventListener('push', (event) => {
     actions: [
       { action: 'open_routine', title: 'Open Routine' },
       { action: 'open_tasks', title: 'View Tasks' },
-      { action: 'dismiss', title: 'Dismiss' },
     ],
   };
 
@@ -150,7 +175,7 @@ self.addEventListener('push', (event) => {
 
   event.waitUntil(
     Promise.allSettled([
-      self.registration.showNotification(title, options),
+      showNotificationSafe(title, options),
       self.navigator?.setAppBadge ? self.navigator.setAppBadge(1) : Promise.resolve(),
     ])
   );
@@ -207,46 +232,44 @@ self.addEventListener('message', (event) => {
     const body = data.body || 'Success! WelBuddy delivers notifications even when your phone is locked.';
     const url = data.url || '/coach?tab=tasks';
 
-    // Keep service worker alive in background until the timer completes
     const schedulePromise = new Promise((resolve) => {
       setTimeout(async () => {
-        try {
-          await self.registration.showNotification(title, {
-            body: body,
-            icon: '/logo-icon.png',
-            badge: '/logo-icon.png',
-            tag: data.tag || 'welbuddy-lockscreen-test',
-            renotify: true,
-            requireInteraction: true,
-            vibrate: [300, 150, 300, 150, 300],
-            data: { url: url },
-            actions: [
-              { action: 'open_tasks', title: 'Open WelBuddy ⚡' },
-              { action: 'dismiss', title: 'Dismiss' }
-            ]
-          });
-        } catch (err) {
-          console.error('[WelBuddy SW] Failed to show scheduled notification:', err);
-        }
+        await showNotificationSafe(title, {
+          body: body,
+          icon: '/icon-192.png',
+          badge: '/icon-192.png',
+          tag: data.tag || 'welbuddy-lockscreen-test',
+          renotify: true,
+          requireInteraction: true,
+          vibrate: [300, 150, 300, 150, 300],
+          data: { url: url },
+          actions: [
+            { action: 'open_tasks', title: 'Open WelBuddy' },
+            { action: 'dismiss', title: 'Dismiss' }
+          ]
+        });
         resolve(null);
       }, delayMs);
     });
 
-    event.waitUntil(schedulePromise);
+    if (typeof event.waitUntil === 'function') {
+      event.waitUntil(schedulePromise);
+    }
   } else if (data.type === 'SHOW_NOTIFICATION_NOW') {
     const title = data.title || 'WelBuddy AI Alert ⚡';
     const body = data.body || 'Protocol reminder.';
-    event.waitUntil(
-      self.registration.showNotification(title, {
-        body: body,
-        icon: '/logo-icon.png',
-        badge: '/logo-icon.png',
-        tag: data.tag || 'welbuddy-instant-' + Date.now(),
-        renotify: true,
-        vibrate: [200, 100, 200],
-        data: { url: data.url || '/coach' }
-      })
-    );
+    const showPromise = showNotificationSafe(title, {
+      body: body,
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
+      tag: data.tag || 'welbuddy-instant-' + Date.now(),
+      renotify: true,
+      vibrate: [200, 100, 200],
+      data: { url: data.url || '/coach' }
+    });
+    if (typeof event.waitUntil === 'function') {
+      event.waitUntil(showPromise);
+    }
   }
 });
 
