@@ -67,6 +67,26 @@ export async function GET(req: Request) {
           data: {
             route: "/coach",
           },
+          android: {
+            priority: "high",
+            ttl: 86400 * 1000,
+            notification: {
+              channelId: "welbuddy_protocols_high",
+              sound: "default",
+              defaultVibrateTimings: true,
+              visibility: "public",
+            },
+          },
+          apns: {
+            headers: {
+              "apns-priority": "10",
+            },
+            payload: {
+              aps: {
+                sound: "default",
+              },
+            },
+          },
         });
       }
     });
@@ -98,13 +118,21 @@ export async function GET(req: Request) {
       });
 
       const webPromises = webSubsSnapshot.docs.map(async (doc) => {
-        const sub = doc.data().subscription;
+        const docData = doc.data();
+        if (docData.preferences?.lockScreenEnabled === false) {
+          return;
+        }
+        const sub = docData.subscription;
         if (sub && sub.endpoint) {
           try {
-            await sendNotification(sub, pushPayload, { TTL: 3600, urgency: 'high' });
+            await sendNotification(sub, pushPayload, { TTL: 86400, urgency: 'high' });
             webPushSent++;
-          } catch (err: any) {
-            if (err.statusCode === 410 || err.statusCode === 404) {
+          } catch (err: unknown) {
+            const statusCode =
+              typeof err === 'object' && err !== null && 'statusCode' in err
+                ? Number((err as { statusCode?: number }).statusCode)
+                : 0;
+            if (statusCode === 410 || statusCode === 404) {
               await doc.ref.update({ active: false });
             }
           }

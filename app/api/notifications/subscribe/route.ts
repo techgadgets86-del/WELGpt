@@ -4,7 +4,7 @@ import { adminDb } from '@/lib/firebaseAdmin';
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const { subscription, userId, platform, preferences, userAgent } = body;
+    const { subscription, userId, platform, preferences, userAgent, timezone } = body;
 
     if (!subscription || !subscription.endpoint) {
       return NextResponse.json(
@@ -23,6 +23,7 @@ export async function POST(req: Request) {
       userId: userId || 'anonymous',
       platform: platform || 'web',
       userAgent: userAgent || 'unknown',
+      timezone: typeof timezone === 'string' && timezone.trim() ? timezone.trim() : 'UTC',
       preferences: preferences || {
         morning: true,
         midday: true,

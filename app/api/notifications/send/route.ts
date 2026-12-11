@@ -46,12 +46,13 @@ export async function POST(req: Request) {
     if (subscription && subscription.endpoint) {
       try {
         await sendNotification(subscription, payload, {
-          TTL: 3600,
+          TTL: 86400,
           urgency: 'high',
         });
         return NextResponse.json({ success: true, count: 1 });
-      } catch (err: any) {
-        return NextResponse.json({ error: err.message }, { status: 500 });
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Push failed';
+        return NextResponse.json({ error: msg }, { status: 500 });
       }
     }
 
@@ -73,10 +74,14 @@ export async function POST(req: Request) {
           const subData = doc.data().subscription;
           if (subData && subData.endpoint) {
             try {
-              await sendNotification(subData, payload, { TTL: 3600, urgency: 'high' });
+              await sendNotification(subData, payload, { TTL: 86400, urgency: 'high' });
               webPushCount++;
-            } catch (err: any) {
-              if (err.statusCode === 410 || err.statusCode === 404) {
+            } catch (err: unknown) {
+              const statusCode =
+                typeof err === 'object' && err !== null && 'statusCode' in err
+                  ? Number((err as { statusCode?: number }).statusCode)
+                  : 0;
+              if (statusCode === 410 || statusCode === 404) {
                 await doc.ref.update({ active: false });
               }
             }
@@ -99,6 +104,26 @@ export async function POST(req: Request) {
               body: message || 'Protocol reminder.',
             },
             data: { route: url || '/coach' },
+            android: {
+              priority: 'high',
+              ttl: 86400 * 1000,
+              notification: {
+                channelId: 'welbuddy_protocols_high',
+                sound: 'default',
+                defaultVibrateTimings: true,
+                visibility: 'public',
+              },
+            },
+            apns: {
+              headers: {
+                'apns-priority': '10',
+              },
+              payload: {
+                aps: {
+                  sound: 'default',
+                },
+              },
+            },
           });
           fcmCount++;
         }

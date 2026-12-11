@@ -14,8 +14,13 @@ import {
   Share2,
   Lock,
   CheckCircle2,
+  Smartphone,
 } from "lucide-react";
 import { useAdvancedNotifications } from "@/lib/useAdvancedNotifications";
+import {
+  checkAndroidExactAlarmStatus,
+  openAndroidExactAlarmSettings,
+} from "@/lib/advancedNotifications";
 
 const subscribeNoop = () => () => {};
 
@@ -33,6 +38,7 @@ export default function AdvancedNotificationModal({ isOpen, onClose }: Props) {
     permission,
     isPWA,
     isIOS,
+    isAndroid,
     preferences,
     updatePreferences,
     enableNotifications,
@@ -42,6 +48,20 @@ export default function AdvancedNotificationModal({ isOpen, onClose }: Props) {
   const [countdown, setCountdown] = useState<number | null>(null);
   const [testResult, setTestResult] = useState<string | null>(null);
   const [isActivating, setIsActivating] = useState(false);
+  const [exactAlarmStatus, setExactAlarmStatus] = useState<
+    "granted" | "denied" | "prompt" | "not_applicable"
+  >("not_applicable");
+
+  useEffect(() => {
+    if (!isOpen || !isAndroid) return;
+    let active = true;
+    checkAndroidExactAlarmStatus().then((status) => {
+      if (active) setExactAlarmStatus(status);
+    });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, isAndroid]);
 
   // Handle test countdown
   useEffect(() => {
@@ -213,6 +233,40 @@ export default function AdvancedNotificationModal({ isOpen, onClose }: Props) {
                     <span className="underline">Share</span> &rarr;{" "}
                     <span className="underline">Add to Home Screen</span>, then open from your Home Screen and tap Enable.
                   </span>
+                </div>
+              )}
+
+              {isAndroid && (
+                <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-400/25 space-y-1.5 text-[11px] text-emerald-100 leading-relaxed">
+                  <div className="flex items-start gap-2">
+                    <Smartphone className="w-4 h-4 text-emerald-300 shrink-0 mt-0.5" />
+                    <span>
+                      {!isPWA ? (
+                        <>
+                          <strong className="text-white">Android PWA:</strong> Tap browser{" "}
+                          <span className="underline">Menu &rarr; Install app</span> so high-priority alerts wake your lock screen even when the browser is closed. On Samsung/Xiaomi/OnePlus, set{" "}
+                          <span className="underline">Battery &rarr; Unrestricted</span> for zero delay.
+                        </>
+                      ) : (
+                        <>
+                          <strong className="text-white">Android High-Priority Push Ready:</strong> For instant wake on Samsung/Xiaomi/OnePlus phones, set WelGPT / Chrome battery usage to{" "}
+                          <span className="underline">Unrestricted</span>.
+                        </>
+                      )}
+                    </span>
+                  </div>
+                  {(exactAlarmStatus === "prompt" || exactAlarmStatus === "denied") && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const updated = await openAndroidExactAlarmSettings();
+                        setExactAlarmStatus(updated);
+                      }}
+                      className="w-full py-1.5 px-3 rounded-lg bg-emerald-400/20 hover:bg-emerald-400/30 border border-emerald-400/40 text-emerald-200 font-semibold text-[11px] transition-colors"
+                    >
+                      Allow Exact Alarm Timing (Android Settings)
+                    </button>
+                  )}
                 </div>
               )}
 

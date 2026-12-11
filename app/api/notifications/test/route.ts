@@ -8,7 +8,7 @@ setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const { subscription, delaySeconds = 0, title, message, url } = body;
+    const { subscription, delaySeconds = 0, title, message, url, tag } = body;
 
     if (!subscription || !subscription.endpoint) {
       return NextResponse.json(
@@ -28,14 +28,14 @@ export async function POST(req: Request) {
       body: message || 'Your phone received this notification while locked! WelBuddy background notifications are fully active.',
       icon: '/logo-icon.png',
       badge: '/logo-icon.png',
-      tag: 'welbuddy-lockscreen-test-' + Date.now(),
+      tag: tag || 'welbuddy-lockscreen-test',
       url: url || '/coach?tab=tasks',
       timestamp: Date.now(),
     });
 
     try {
       await sendNotification(subscription, payload, {
-        TTL: 60, // Time to live in seconds
+        TTL: 300, // Time to live in seconds
         urgency: 'high', // High urgency for immediate lock screen wake
       });
 
@@ -44,16 +44,21 @@ export async function POST(req: Request) {
         message: 'Push notification delivered to device',
         delayedSeconds: delayMs / 1000,
       });
-    } catch (pushErr: any) {
+    } catch (pushErr: unknown) {
       console.error('[WebPush Test Error]', pushErr);
-      if (pushErr.statusCode === 410 || pushErr.statusCode === 404) {
+      const statusCode =
+        typeof pushErr === 'object' && pushErr !== null && 'statusCode' in pushErr
+          ? Number((pushErr as { statusCode?: number }).statusCode)
+          : 0;
+      const errMsg = pushErr instanceof Error ? pushErr.message : 'Push service rejected notification';
+      if (statusCode === 410 || statusCode === 404) {
         return NextResponse.json(
           { error: 'Subscription expired or unregistered', code: 'EXPIRED' },
           { status: 410 }
         );
       }
       return NextResponse.json(
-        { error: pushErr.message || 'Push service rejected notification' },
+        { error: errMsg },
         { status: 500 }
       );
     }

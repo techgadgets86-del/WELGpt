@@ -2,7 +2,7 @@
 // WelGPT / WelBuddy Advanced Service Worker (Lock-Screen & Background Push Engine)
 // ==============================================================================
 
-const CACHE_NAME = 'welbuddy-sw-v4';
+const CACHE_NAME = 'welbuddy-sw-v5';
 const PRECACHE_URLS = [
   '/',
   '/quiz',
@@ -41,7 +41,7 @@ self.addEventListener('activate', (event) => {
       )
       .then(() => self.clients.claim())
       .then(() => {
-        console.log('[WelBuddy SW] Active and controlling clients (v4)');
+        console.log('[WelBuddy SW] Active and controlling clients (v5)');
       })
   );
 });
@@ -215,7 +215,7 @@ self.addEventListener('message', (event) => {
             body: body,
             icon: '/logo-icon.png',
             badge: '/logo-icon.png',
-            tag: 'welbuddy-lockscreen-test',
+            tag: data.tag || 'welbuddy-lockscreen-test',
             renotify: true,
             requireInteraction: true,
             vibrate: [300, 150, 300, 150, 300],
@@ -241,11 +241,73 @@ self.addEventListener('message', (event) => {
         body: body,
         icon: '/logo-icon.png',
         badge: '/logo-icon.png',
-        tag: 'welbuddy-instant-' + Date.now(),
+        tag: data.tag || 'welbuddy-instant-' + Date.now(),
         renotify: true,
         vibrate: [200, 100, 200],
         data: { url: data.url || '/coach' }
       })
     );
   }
+});
+
+function swUrlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+// 6. Push Subscription Change: Auto-recover rotated/expired Web Push subscriptions in background
+self.addEventListener('pushsubscriptionchange', (event) => {
+  const renewPromise = (async () => {
+    try {
+      let appServerKey = event.oldSubscription?.options?.applicationServerKey || null;
+      if (!appServerKey) {
+        const vapidRes = await fetch('/api/notifications/vapid');
+        if (vapidRes.ok) {
+          const vapidJson = await vapidRes.json();
+          if (vapidJson?.publicKey) {
+            appServerKey = swUrlBase64ToUint8Array(vapidJson.publicKey);
+          }
+        }
+      }
+
+      const subscribeOpts = appServerKey
+        ? { userVisibleOnly: true, applicationServerKey: appServerKey }
+        : { userVisibleOnly: true };
+
+      const newSub = await self.registration.pushManager.subscribe(subscribeOpts);
+      await fetch('/api/notifications/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          subscription: newSub.toJSON(),
+          userId: 'anonymous',
+          platform: 'pwa_auto_renewed',
+          userAgent: self.navigator?.userAgent || '',
+        }),
+      });
+    } catch (err) {
+      console.warn('[WelBuddy SW] pushsubscriptionchange renewal deferred:', err);
+    }
+  })();
+
+  event.waitUntil(renewPromise);
+});
+
+// 7. Periodic Background Sync: Keep core routine shell fresh for installed Android PWAs
+self.addEventListener('periodicsync', (event) => {
+  if (event.tag !== 'welbuddy-protocol-sync') return;
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.allSettled([
+        fetch('/').then((res) => (res && res.ok ? cache.put('/', res) : null)).catch(() => null),
+        fetch('/routine').then((res) => (res && res.ok ? cache.put('/routine', res) : null)).catch(() => null),
+      ])
+    )
+  );
 });

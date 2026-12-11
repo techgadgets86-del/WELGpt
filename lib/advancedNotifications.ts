@@ -34,6 +34,59 @@ export const DEFAULT_PREFERENCES: NotificationPreferences = {
 
 const STORAGE_KEY_PREFS = 'welbuddy_notification_preferences';
 const STORAGE_KEY_SUB = 'welbuddy_webpush_subscription';
+export const ANDROID_HIGH_CHANNEL_ID = 'welbuddy_protocols_high';
+
+type PeriodicSyncManagerLike = {
+  register: (tag: string, options?: { minInterval: number }) => Promise<void>;
+};
+
+export async function ensureAndroidNotificationChannel(): Promise<void> {
+  if (typeof window === 'undefined' || !Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') {
+    return;
+  }
+  try {
+    const { LocalNotifications } = await import('@capacitor/local-notifications');
+    await LocalNotifications.createChannel({
+      id: ANDROID_HIGH_CHANNEL_ID,
+      name: 'WelBuddy Protocol Alerts',
+      description: 'High-priority daily routine, focus sprint, and wellness reminders',
+      importance: 5,
+      visibility: 1,
+      vibration: true,
+      lights: true,
+    });
+  } catch (err) {
+    console.warn('[WelBuddy Notifications] Android channel setup skipped:', err);
+  }
+}
+
+export async function checkAndroidExactAlarmStatus(): Promise<'granted' | 'denied' | 'prompt' | 'not_applicable'> {
+  if (typeof window === 'undefined' || !Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') {
+    return 'not_applicable';
+  }
+  try {
+    const { LocalNotifications } = await import('@capacitor/local-notifications');
+    const res = await LocalNotifications.checkExactNotificationSetting();
+    if (res.exact_alarm === 'granted') return 'granted';
+    if (res.exact_alarm === 'denied') return 'denied';
+    return 'prompt';
+  } catch {
+    return 'not_applicable';
+  }
+}
+
+export async function openAndroidExactAlarmSettings(): Promise<'granted' | 'denied' | 'prompt' | 'not_applicable'> {
+  if (typeof window === 'undefined' || !Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') {
+    return 'not_applicable';
+  }
+  try {
+    const { LocalNotifications } = await import('@capacitor/local-notifications');
+    const res = await LocalNotifications.changeExactNotificationSetting();
+    return res.exact_alarm === 'granted' ? 'granted' : res.exact_alarm === 'denied' ? 'denied' : 'prompt';
+  } catch {
+    return 'not_applicable';
+  }
+}
 
 /**
  * Converts a Base64-URL string to a Uint8Array for VAPID applicationServerKey
@@ -118,6 +171,24 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
   try {
     const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
     await navigator.serviceWorker.ready;
+
+    // Opportunistically register Periodic Background Sync on supported installed Android PWAs
+    try {
+      const regWithPeriodic = reg as ServiceWorkerRegistration & { periodicSync?: PeriodicSyncManagerLike };
+      if (regWithPeriodic.periodicSync && 'permissions' in navigator) {
+        const status = await navigator.permissions.query({
+          name: 'periodic-background-sync' as PermissionName,
+        });
+        if (status.state === 'granted') {
+          await regWithPeriodic.periodicSync.register('welbuddy-protocol-sync', {
+            minInterval: 12 * 60 * 60 * 1000,
+          });
+        }
+      }
+    } catch {
+      // Periodic Background Sync is optional and browser-dependent
+    }
+
     return reg;
   } catch (err) {
     console.error('[WelBuddy Notifications] SW Registration failed:', err);
@@ -169,6 +240,7 @@ function parseHourMinute(timeStr: string, fallbackHour: number, fallbackMinute: 
 export async function scheduleNativeLocalProtocolReminders(prefs: NotificationPreferences): Promise<void> {
   if (typeof window === 'undefined' || !Capacitor.isNativePlatform()) return;
   try {
+    await ensureAndroidNotificationChannel();
     const { LocalNotifications } = await import('@capacitor/local-notifications');
     const perm = await LocalNotifications.requestPermissions();
     if (perm.display !== 'granted') return;
@@ -183,7 +255,8 @@ export async function scheduleNativeLocalProtocolReminders(prefs: NotificationPr
       id: number;
       title: string;
       body: string;
-      schedule: { on: { hour: number; minute: number }; allowWhileIdle: boolean };
+      channelId: string;
+      schedule: { on: { hour: number; minute: number }; allowWhileIdle: boolean; isExactNotification?: boolean };
       extra: { url: string };
     }> = [];
 
@@ -193,6 +266,7 @@ export async function scheduleNativeLocalProtocolReminders(prefs: NotificationPr
         id: 1001,
         title: 'WelBuddy • Morning Protocol Ready',
         body: 'Start your morning routine to lock in cognitive clarity.',
+        channelId: ANDROID_HIGH_CHANNEL_ID,
         schedule: { on: morning, allowWhileIdle: true },
         extra: { url: '/routine' },
       });
@@ -204,6 +278,7 @@ export async function scheduleNativeLocalProtocolReminders(prefs: NotificationPr
         id: 1002,
         title: 'WelBuddy • Midday Focus Sprint',
         body: 'Protect your deep-work block before distraction creeps in.',
+        channelId: ANDROID_HIGH_CHANNEL_ID,
         schedule: { on: midday, allowWhileIdle: true },
         extra: { url: '/coach?tab=tasks' },
       });
@@ -215,6 +290,7 @@ export async function scheduleNativeLocalProtocolReminders(prefs: NotificationPr
         id: 1003,
         title: 'WelBuddy • Evening Downregulation',
         body: 'Complete your vagus unwind protocol for restorative sleep.',
+        channelId: ANDROID_HIGH_CHANNEL_ID,
         schedule: { on: evening, allowWhileIdle: true },
         extra: { url: '/coach?tab=vagus' },
       });
@@ -225,6 +301,7 @@ export async function scheduleNativeLocalProtocolReminders(prefs: NotificationPr
         id: 1004,
         title: 'WelBuddy • Hydration & NS Reset',
         body: 'Take 60 seconds to hydrate and reset your nervous system.',
+        channelId: ANDROID_HIGH_CHANNEL_ID,
         schedule: { on: { hour: 15, minute: 30 }, allowWhileIdle: true },
         extra: { url: '/routine' },
       });
@@ -305,12 +382,17 @@ export async function subscribeToWebPush(userId?: string): Promise<{ success: bo
     const platform = isStandalonePWA()
       ? isIOS()
         ? 'ios_pwa_apns'
-        : 'pwa'
+        : isAndroid()
+          ? 'android_pwa'
+          : 'pwa'
       : isIOS()
         ? 'ios_web'
         : isAndroid()
           ? 'android_web'
           : 'desktop_web';
+
+    const timezone =
+      typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' : 'UTC';
 
     // Send subscription to server
     try {
@@ -321,6 +403,7 @@ export async function subscribeToWebPush(userId?: string): Promise<{ success: bo
           subscription: subJson,
           userId: userId || 'anonymous',
           platform,
+          timezone,
           userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
           preferences: getNotificationPreferences(),
         }),
@@ -377,6 +460,22 @@ export function saveNotificationPreferences(prefs: Partial<NotificationPreferenc
     }
     window.dispatchEvent(new CustomEvent('welbuddy_notification_prefs_updated', { detail: updated }));
     scheduleNativeLocalProtocolReminders(updated).catch(() => null);
+
+    // Sync updated preferences & timezone to Web Push server record when subscribed
+    const savedSub = getSavedSubscription();
+    if (savedSub && savedSub.endpoint) {
+      const timezone =
+        typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' : 'UTC';
+      fetch('/api/notifications/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          subscription: savedSub,
+          timezone,
+          preferences: updated,
+        }),
+      }).catch(() => null);
+    }
   }
   return updated;
 }
@@ -420,6 +519,7 @@ export async function testLockScreenNotification(options?: {
   // 3. Native Capacitor Local Notification Schedule
   if (Capacitor.isNativePlatform()) {
     try {
+      await ensureAndroidNotificationChannel();
       const { LocalNotifications } = await import('@capacitor/local-notifications');
       await LocalNotifications.schedule({
         notifications: [
@@ -427,8 +527,8 @@ export async function testLockScreenNotification(options?: {
             title: title,
             body: body,
             id: Math.floor(Math.random() * 100000),
-            schedule: { at: new Date(Date.now() + delayMs) },
-            sound: 'beep.wav',
+            channelId: ANDROID_HIGH_CHANNEL_ID,
+            schedule: { at: new Date(Date.now() + delayMs), allowWhileIdle: true },
             extra: { url },
           },
         ],
@@ -442,7 +542,9 @@ export async function testLockScreenNotification(options?: {
     }
   }
 
-  // 4. Web Service Worker Background Promise (fires even when screen is locked)
+  const testTag = 'welbuddy-lockscreen-test-' + Date.now();
+
+  // 4. Web Service Worker Background Promise (shared tag deduplicates with server push)
   const reg = await registerServiceWorker();
   if (reg && reg.active) {
     reg.active.postMessage({
@@ -451,26 +553,55 @@ export async function testLockScreenNotification(options?: {
       title: title,
       body: body,
       url: url,
+      tag: testTag,
     });
   }
 
-  // 5. Remote Web Push Server Delay Trigger (Fail-safe for closed apps)
-  const savedSub = getSavedSubscription();
-  if (savedSub && savedSub.endpoint) {
+  // 5. Remote Web Push Server Delay Trigger (Fail-safe for closed apps + automatic 410 recovery)
+  let activeSub = reg ? await reg.pushManager.getSubscription().catch(() => null) : null;
+  if (!activeSub && !Capacitor.isNativePlatform() && isPushManagerSupported()) {
+    const res = await subscribeToWebPush(options?.userId).catch(() => null);
+    if (res?.success && res.subscription) {
+      activeSub = res.subscription;
+    }
+  }
+  const subPayload = activeSub ? activeSub.toJSON() : getSavedSubscription();
+
+  if (subPayload && subPayload.endpoint) {
     try {
-      fetch('/api/notifications/test', {
+      const testRes = await fetch('/api/notifications/test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          subscription: savedSub,
+          subscription: subPayload,
           delaySeconds: delaySeconds,
           title: title,
           message: body,
           url: url,
+          tag: testTag,
         }),
-      }).catch((e) => console.warn('[WelBuddy] Server test push error:', e));
-    } catch {
-      // Non-blocking
+      });
+
+      if (testRes.status === 410 && activeSub) {
+        await activeSub.unsubscribe().catch(() => null);
+        const renewed = await subscribeToWebPush(options?.userId).catch(() => null);
+        if (renewed?.success && renewed.subscription) {
+          await fetch('/api/notifications/test', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              subscription: renewed.subscription.toJSON(),
+              delaySeconds: delaySeconds,
+              title: title,
+              message: body,
+              url: url,
+              tag: testTag,
+            }),
+          }).catch(() => null);
+        }
+      }
+    } catch (e) {
+      console.warn('[WelBuddy] Server test push error:', e);
     }
   }
 
