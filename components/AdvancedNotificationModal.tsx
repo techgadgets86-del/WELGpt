@@ -21,6 +21,8 @@ import {
   checkAndroidExactAlarmStatus,
   openAndroidExactAlarmSettings,
   sendInstantTestNotification,
+  syncPreferencesToServer,
+  type NotificationPreferences,
 } from "@/lib/advancedNotifications";
 import { useAuth } from "@/lib/AuthContext";
 
@@ -52,20 +54,61 @@ export default function AdvancedNotificationModal({ isOpen, onClose }: Props) {
   const [testResult, setTestResult] = useState<string | null>(null);
   const [isActivating, setIsActivating] = useState(false);
   const [isTestingNow, setIsTestingNow] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<{
+    state: "idle" | "syncing" | "synced" | "error";
+    text: string;
+  }>({ state: "idle", text: "Runs even when closed" });
   const [exactAlarmStatus, setExactAlarmStatus] = useState<
     "granted" | "denied" | "prompt" | "not_applicable"
   >("not_applicable");
 
   useEffect(() => {
-    if (!isOpen || !isAndroid) return;
+    if (!isOpen) return;
     let active = true;
-    checkAndroidExactAlarmStatus().then((status) => {
-      if (active) setExactAlarmStatus(status);
-    });
+    if (isAndroid) {
+      checkAndroidExactAlarmStatus().then((status) => {
+        if (active) setExactAlarmStatus(status);
+      });
+    }
+    if (permission === "granted") {
+      syncPreferencesToServer(preferences, user?.uid).then((res) => {
+        if (!active) return;
+        if (res.synced) {
+          setSyncStatus({
+            state: "synced",
+            text: `Cloud schedule synced (${res.timezone})`,
+          });
+        } else if (res.error) {
+          setSyncStatus({
+            state: "error",
+            text: res.error,
+          });
+        }
+      });
+    }
     return () => {
       active = false;
     };
-  }, [isOpen, isAndroid]);
+  }, [isOpen, isAndroid, permission, preferences, user?.uid]);
+
+  const handleUpdatePrefs = async (partial: Partial<NotificationPreferences>) => {
+    updatePreferences(partial);
+    if (permission !== "granted") return;
+    setSyncStatus({ state: "syncing", text: "Syncing schedule..." });
+    const nextPrefs = { ...preferences, ...partial };
+    const res = await syncPreferencesToServer(nextPrefs, user?.uid);
+    if (res.synced) {
+      setSyncStatus({
+        state: "synced",
+        text: `Cloud schedule synced (${res.timezone})`,
+      });
+    } else {
+      setSyncStatus({
+        state: "error",
+        text: res.error || "Could not sync schedule to cloud.",
+      });
+    }
+  };
 
   // Handle test countdown (server push message sets final status accurately)
   useEffect(() => {
@@ -362,7 +405,7 @@ export default function AdvancedNotificationModal({ isOpen, onClose }: Props) {
                     type="time"
                     aria-label="Morning notification time"
                     value={preferences.morningTime}
-                    onChange={(e) => updatePreferences({ morningTime: e.target.value })}
+                    onChange={(e) => handleUpdatePrefs({ morningTime: e.target.value })}
                     className="bg-white/[0.08] border border-white/15 rounded-lg px-2 py-1 text-[11px] text-white [color-scheme:dark]"
                   />
                   <button
@@ -370,7 +413,7 @@ export default function AdvancedNotificationModal({ isOpen, onClose }: Props) {
                     role="switch"
                     aria-checked={preferences.morningAlert}
                     aria-label="Toggle morning activation notifications"
-                    onClick={() => updatePreferences({ morningAlert: !preferences.morningAlert })}
+                    onClick={() => handleUpdatePrefs({ morningAlert: !preferences.morningAlert })}
                     className={`w-10 h-6 rounded-full transition-colors relative shrink-0 ${
                       preferences.morningAlert ? "bg-teal-400" : "bg-white/20"
                     }`}
@@ -401,7 +444,7 @@ export default function AdvancedNotificationModal({ isOpen, onClose }: Props) {
                     role="switch"
                     aria-checked={preferences.routineExercises}
                     aria-label="Toggle routine exercise alerts"
-                    onClick={() => updatePreferences({ routineExercises: !preferences.routineExercises })}
+                    onClick={() => handleUpdatePrefs({ routineExercises: !preferences.routineExercises })}
                     className={`w-10 h-6 rounded-full transition-colors relative shrink-0 ${
                       preferences.routineExercises ? "bg-teal-400" : "bg-white/20"
                     }`}
@@ -431,7 +474,7 @@ export default function AdvancedNotificationModal({ isOpen, onClose }: Props) {
                     type="time"
                     aria-label="Midday notification time"
                     value={preferences.middayTime}
-                    onChange={(e) => updatePreferences({ middayTime: e.target.value })}
+                    onChange={(e) => handleUpdatePrefs({ middayTime: e.target.value })}
                     className="bg-white/[0.08] border border-white/15 rounded-lg px-2 py-1 text-[11px] text-white [color-scheme:dark]"
                   />
                   <button
@@ -439,7 +482,7 @@ export default function AdvancedNotificationModal({ isOpen, onClose }: Props) {
                     role="switch"
                     aria-checked={preferences.middayFocus}
                     aria-label="Toggle midday focus notifications"
-                    onClick={() => updatePreferences({ middayFocus: !preferences.middayFocus })}
+                    onClick={() => handleUpdatePrefs({ middayFocus: !preferences.middayFocus })}
                     className={`w-10 h-6 rounded-full transition-colors relative shrink-0 ${
                       preferences.middayFocus ? "bg-teal-400" : "bg-white/20"
                     }`}
@@ -469,7 +512,7 @@ export default function AdvancedNotificationModal({ isOpen, onClose }: Props) {
                     type="time"
                     aria-label="Evening notification time"
                     value={preferences.eveningTime}
-                    onChange={(e) => updatePreferences({ eveningTime: e.target.value })}
+                    onChange={(e) => handleUpdatePrefs({ eveningTime: e.target.value })}
                     className="bg-white/[0.08] border border-white/15 rounded-lg px-2 py-1 text-[11px] text-white [color-scheme:dark]"
                   />
                   <button
@@ -478,7 +521,7 @@ export default function AdvancedNotificationModal({ isOpen, onClose }: Props) {
                     aria-checked={preferences.eveningDownregulation}
                     aria-label="Toggle evening downregulation notifications"
                     onClick={() =>
-                      updatePreferences({ eveningDownregulation: !preferences.eveningDownregulation })
+                      handleUpdatePrefs({ eveningDownregulation: !preferences.eveningDownregulation })
                     }
                     className={`w-10 h-6 rounded-full transition-colors relative shrink-0 ${
                       preferences.eveningDownregulation ? "bg-teal-400" : "bg-white/20"
@@ -511,7 +554,7 @@ export default function AdvancedNotificationModal({ isOpen, onClose }: Props) {
                     aria-label="Hydration interval"
                     value={preferences.hydrationFrequencyHours}
                     onChange={(e) =>
-                      updatePreferences({ hydrationFrequencyHours: Number(e.target.value) })
+                      handleUpdatePrefs({ hydrationFrequencyHours: Number(e.target.value) })
                     }
                     className="bg-white/[0.08] border border-white/15 rounded-lg px-2 py-1 text-[11px] text-white [color-scheme:dark]"
                   >
@@ -524,7 +567,7 @@ export default function AdvancedNotificationModal({ isOpen, onClose }: Props) {
                     role="switch"
                     aria-checked={preferences.hydrationNudges}
                     aria-label="Toggle hydration nudges"
-                    onClick={() => updatePreferences({ hydrationNudges: !preferences.hydrationNudges })}
+                    onClick={() => handleUpdatePrefs({ hydrationNudges: !preferences.hydrationNudges })}
                     className={`w-10 h-6 rounded-full transition-colors relative shrink-0 ${
                       preferences.hydrationNudges ? "bg-teal-400" : "bg-white/20"
                     }`}
@@ -542,11 +585,22 @@ export default function AdvancedNotificationModal({ isOpen, onClose }: Props) {
 
           {/* Sticky Glass Footer */}
           <div className="relative z-10 shrink-0 px-4 py-3 border-t border-white/15 bg-white/[0.04] flex items-center justify-between gap-3">
-            <span className="text-[11px] text-gray-300/75">Runs even when closed</span>
+            <span
+              className={`text-[11px] truncate ${
+                syncStatus.state === "synced"
+                  ? "text-emerald-300"
+                  : syncStatus.state === "error"
+                    ? "text-amber-300"
+                    : "text-gray-300/75"
+              }`}
+              title={syncStatus.text}
+            >
+              {syncStatus.text}
+            </span>
             <button
               type="button"
               onClick={onClose}
-              className="px-5 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-white font-semibold text-xs transition-colors touch-manipulation"
+              className="px-5 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-white font-semibold text-xs transition-colors touch-manipulation shrink-0"
             >
               Done
             </button>

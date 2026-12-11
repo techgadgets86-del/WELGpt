@@ -2,7 +2,7 @@
 // WelGPT / WelBuddy Advanced Service Worker (Lock-Screen & Background Push Engine)
 // ==============================================================================
 
-const CACHE_NAME = 'welbuddy-sw-v6';
+const CACHE_NAME = 'welbuddy-sw-v7';
 const PRECACHE_URLS = [
   '/',
   '/quiz',
@@ -41,7 +41,7 @@ self.addEventListener('activate', (event) => {
       )
       .then(() => self.clients.claim())
       .then(() => {
-        console.log('[WelBuddy SW] Active and controlling clients (v6)');
+        console.log('[WelBuddy SW] Active and controlling clients (v7)');
       })
   );
 });

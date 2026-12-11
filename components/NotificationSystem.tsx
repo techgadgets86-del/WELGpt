@@ -43,6 +43,18 @@ function parse12HourTime(timeStr: string): { h: number; m: number } | null {
   return { h, m };
 }
 
+function isWithinCatchUpWindow(
+  targetH: number,
+  targetM: number,
+  curH: number,
+  curM: number
+): boolean {
+  const curTotal = curH * 60 + curM;
+  const targetTotal = targetH * 60 + targetM;
+  const diff = (curTotal - targetTotal + 1440) % 1440;
+  return diff >= 0 && diff <= 1;
+}
+
 export default function NotificationSystem() {
   const { profile } = useAuth();
   const router = useRouter();
@@ -102,7 +114,7 @@ export default function NotificationSystem() {
       // 1. Morning Activation
       if (prefs.lockScreenEnabled && prefs.morningAlert) {
         const morning = parse24HourTime(prefs.morningTime);
-        if (morning && morning.h === currentHour && morning.m === currentMinute) {
+        if (morning && isWithinCatchUpWindow(morning.h, morning.m, currentHour, currentMinute)) {
           triggerToast({
             id: `pref-morning-${dayKey}-${prefs.morningTime}`,
             title: "WelBuddy • Morning Activation",
@@ -118,7 +130,7 @@ export default function NotificationSystem() {
       // 2. Midday Focus Sprint
       if (prefs.lockScreenEnabled && prefs.middayFocus) {
         const midday = parse24HourTime(prefs.middayTime);
-        if (midday && midday.h === currentHour && midday.m === currentMinute) {
+        if (midday && isWithinCatchUpWindow(midday.h, midday.m, currentHour, currentMinute)) {
           triggerToast({
             id: `pref-midday-${dayKey}-${prefs.middayTime}`,
             title: "WelBuddy • Midday Focus & Posture",
@@ -134,7 +146,7 @@ export default function NotificationSystem() {
       // 3. Evening Downregulation
       if (prefs.lockScreenEnabled && prefs.eveningDownregulation) {
         const evening = parse24HourTime(prefs.eveningTime);
-        if (evening && evening.h === currentHour && evening.m === currentMinute) {
+        if (evening && isWithinCatchUpWindow(evening.h, evening.m, currentHour, currentMinute)) {
           triggerToast({
             id: `pref-evening-${dayKey}-${prefs.eveningTime}`,
             title: "WelBuddy • Evening Downregulation",
@@ -152,7 +164,7 @@ export default function NotificationSystem() {
         if (
           currentHour >= 8 &&
           currentHour <= 21 &&
-          currentMinute === 0 &&
+          currentMinute <= 1 &&
           currentHour % prefs.hydrationFrequencyHours === 0
         ) {
           triggerToast({

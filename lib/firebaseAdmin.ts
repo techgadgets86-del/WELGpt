@@ -1,13 +1,16 @@
+import type { App } from 'firebase-admin/app';
 import type { Firestore } from 'firebase-admin/firestore';
 import type { Auth } from 'firebase-admin/auth';
 import type { Messaging } from 'firebase-admin/messaging';
 
-// Lazy loader functions so firebase-admin is only required when an export is actually accessed
-let firebaseApp: any = null;
+// Lazy loader functions so firebase-admin is only initialized at runtime when accessed
+let firebaseApp: App | null = null;
+let cachedDb: Firestore | null = null;
 
-function getOrInitApp() {
+function getOrInitApp(): App | null {
   if (firebaseApp) return firebaseApp;
   try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { getApps, initializeApp, cert, getApp } = require('firebase-admin/app');
     if (getApps().length > 0) {
       firebaseApp = getApp();
@@ -48,17 +51,31 @@ function getOrInitApp() {
   }
 }
 
+function getCachedDb(app: App): Firestore {
+  if (cachedDb) return cachedDb;
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { getFirestore } = require('firebase-admin/firestore');
+  const db: Firestore = getFirestore(app);
+  try {
+    db.settings({ preferRest: true });
+  } catch {
+    // Ignore if settings were already applied on this Firestore instance
+  }
+  cachedDb = db;
+  return db;
+}
+
 // Proxied lazy exports so module load never throws on serverless functions
 export const adminDb: Firestore = new Proxy({} as Firestore, {
   get(_target, prop) {
     const app = getOrInitApp();
     if (!app) return () => ({});
     try {
-      const { getFirestore } = require('firebase-admin/firestore');
-      const db = getFirestore(app);
-      const value = (db as any)[prop];
-      return typeof value === 'function' ? value.bind(db) : value;
-    } catch (e) {
+      const db = getCachedDb(app);
+      const record = db as unknown as Record<PropertyKey, unknown>;
+      const value = record[prop];
+      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(db) : value;
+    } catch {
       return () => ({});
     }
   },
@@ -69,11 +86,13 @@ export const adminAuth: Auth = new Proxy({} as Auth, {
     const app = getOrInitApp();
     if (!app) return () => ({});
     try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
       const { getAuth } = require('firebase-admin/auth');
       const auth = getAuth(app);
-      const value = (auth as any)[prop];
-      return typeof value === 'function' ? value.bind(auth) : value;
-    } catch (e) {
+      const record = auth as unknown as Record<PropertyKey, unknown>;
+      const value = record[prop];
+      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(auth) : value;
+    } catch {
       return () => ({});
     }
   },
@@ -84,11 +103,13 @@ export const adminMessaging: Messaging = new Proxy({} as Messaging, {
     const app = getOrInitApp();
     if (!app) return () => ({});
     try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
       const { getMessaging } = require('firebase-admin/messaging');
       const messaging = getMessaging(app);
-      const value = (messaging as any)[prop];
-      return typeof value === 'function' ? value.bind(messaging) : value;
-    } catch (e) {
+      const record = messaging as unknown as Record<PropertyKey, unknown>;
+      const value = record[prop];
+      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(messaging) : value;
+    } catch {
       return () => ({});
     }
   },

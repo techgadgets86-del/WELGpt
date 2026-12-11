@@ -379,24 +379,12 @@ export async function subscribeToWebPush(userId?: string): Promise<{ success: bo
       }
     }
 
-    const platform = isStandalonePWA()
-      ? isIOS()
-        ? 'ios_pwa_apns'
-        : isAndroid()
-          ? 'android_pwa'
-          : 'pwa'
-      : isIOS()
-        ? 'ios_web'
-        : isAndroid()
-          ? 'android_web'
-          : 'desktop_web';
-
-    const timezone =
-      typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' : 'UTC';
+    const platform = getPlatformLabel();
+    const timezone = getUserTimezone();
 
     // Send subscription to server
     try {
-      await fetch('/api/notifications/subscribe', {
+      const apiRes = await fetch('/api/notifications/subscribe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -408,6 +396,10 @@ export async function subscribeToWebPush(userId?: string): Promise<{ success: bo
           preferences: getNotificationPreferences(),
         }),
       });
+      if (!apiRes.ok) {
+        const errJson = (await apiRes.json().catch(() => null)) as { error?: string } | null;
+        console.warn('[WelBuddy Notifications] Server sync warning:', errJson?.error || apiRes.status);
+      }
     } catch (apiErr) {
       console.warn('[WelBuddy Notifications] Server sync deferred:', apiErr);
     }
@@ -417,6 +409,92 @@ export async function subscribeToWebPush(userId?: string): Promise<{ success: bo
     console.error('[WelBuddy Notifications] Web Push subscribe failed:', err);
     const msg = err instanceof Error ? err.message : 'Subscription error';
     return { success: false, error: msg };
+  }
+}
+
+export function getUserTimezone(): string {
+  try {
+    if (typeof Intl !== 'undefined') {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    }
+  } catch {
+    // Ignore Intl errors
+  }
+  return 'UTC';
+}
+
+function getPlatformLabel(): string {
+  if (Capacitor.isNativePlatform()) {
+    return Capacitor.getPlatform() === 'ios' ? 'ios_native' : 'android_native';
+  }
+  if (isStandalonePWA()) {
+    return isIOS() ? 'ios_pwa_apns' : isAndroid() ? 'android_pwa' : 'pwa';
+  }
+  return isIOS() ? 'ios_web' : isAndroid() ? 'android_web' : 'desktop_web';
+}
+
+export async function syncPreferencesToServer(
+  prefs: NotificationPreferences,
+  userId?: string
+): Promise<{ synced: boolean; timezone: string; error?: string }> {
+  const timezone = getUserTimezone();
+  if (typeof window === 'undefined') {
+    return { synced: false, timezone, error: 'Window unavailable' };
+  }
+
+  if (Capacitor.isNativePlatform()) {
+    await scheduleNativeLocalProtocolReminders(prefs);
+    return { synced: true, timezone };
+  }
+
+  if (getPermissionStatus() !== 'granted') {
+    return { synced: false, timezone, error: 'Enable notifications first to sync to cloud.' };
+  }
+
+  try {
+    const reg = await registerServiceWorker();
+    let activeSub = reg ? await reg.pushManager.getSubscription().catch(() => null) : null;
+    if (!activeSub && isPushManagerSupported()) {
+      const subRes = await subscribeToWebPush(userId).catch(() => null);
+      if (subRes?.success && subRes.subscription) {
+        activeSub = subRes.subscription;
+      }
+    }
+
+    const subJson = activeSub ? activeSub.toJSON() : getSavedSubscription();
+    if (!subJson || !subJson.endpoint) {
+      return { synced: false, timezone, error: 'No active push subscription found on this device.' };
+    }
+
+    const res = await fetch('/api/notifications/subscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      keepalive: true,
+      body: JSON.stringify({
+        subscription: subJson,
+        userId: userId || 'anonymous',
+        platform: getPlatformLabel(),
+        timezone,
+        userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
+        preferences: prefs,
+      }),
+    });
+
+    const data = (await res.json().catch(() => null)) as { persisted?: boolean; error?: string } | null;
+    if (res.ok && data?.persisted) {
+      return { synced: true, timezone };
+    }
+    return {
+      synced: false,
+      timezone,
+      error: data?.error || `Server sync failed (${res.status})`,
+    };
+  } catch (err: unknown) {
+    return {
+      synced: false,
+      timezone,
+      error: err instanceof Error ? err.message : 'Network error syncing schedule',
+    };
   }
 }
 
@@ -449,7 +527,10 @@ export function getNotificationPreferences(): NotificationPreferences {
 /**
  * Save notification preferences
  */
-export function saveNotificationPreferences(prefs: Partial<NotificationPreferences>): NotificationPreferences {
+export function saveNotificationPreferences(
+  prefs: Partial<NotificationPreferences>,
+  userId?: string
+): NotificationPreferences {
   const current = getNotificationPreferences();
   const updated = { ...current, ...prefs };
   if (typeof window !== 'undefined') {
@@ -460,22 +541,7 @@ export function saveNotificationPreferences(prefs: Partial<NotificationPreferenc
     }
     window.dispatchEvent(new CustomEvent('welbuddy_notification_prefs_updated', { detail: updated }));
     scheduleNativeLocalProtocolReminders(updated).catch(() => null);
-
-    // Sync updated preferences & timezone to Web Push server record when subscribed
-    const savedSub = getSavedSubscription();
-    if (savedSub && savedSub.endpoint) {
-      const timezone =
-        typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' : 'UTC';
-      fetch('/api/notifications/subscribe', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          subscription: savedSub,
-          timezone,
-          preferences: updated,
-        }),
-      }).catch(() => null);
-    }
+    syncPreferencesToServer(updated, userId).catch(() => null);
   }
   return updated;
 }
