@@ -34,6 +34,7 @@ export default function ProtectedRoute({ children }: { children: React.ReactNode
     path === "/quiz" ||
     path === "/pricing" ||
     path === "/welcome" ||
+    path === "/download" ||
     path.startsWith("/welbuddy") ||
     path.startsWith("/ai-assistant") ||
     path.startsWith("/blog");

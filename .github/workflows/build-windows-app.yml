@@ -1,0 +1,37 @@
+name: Build WelGPT Windows Desktop App
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop-windows
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build Windows Installer (.exe) and Portable
+        run: npm run dist:win
+
+      - name: Upload Windows Installer Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: WelGPT-Windows-Installer
+          path: |
+            desktop-windows/dist/*.exe
+            desktop-windows/dist/*.blockmap

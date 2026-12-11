@@ -2,11 +2,12 @@
 // WelGPT / WelBuddy Advanced Service Worker (Lock-Screen & Background Push Engine)
 // ==============================================================================
 
-const CACHE_NAME = 'welbuddy-sw-v3';
+const CACHE_NAME = 'welbuddy-sw-v4';
 const PRECACHE_URLS = [
   '/',
   '/quiz',
   '/routine',
+  '/download',
   '/manifest.json',
   '/logo-icon.png',
   '/logo-full.png',
@@ -40,7 +41,7 @@ self.addEventListener('activate', (event) => {
       )
       .then(() => self.clients.claim())
       .then(() => {
-        console.log('[WelBuddy SW] Active and controlling clients (v2)');
+        console.log('[WelBuddy SW] Active and controlling clients (v4)');
       })
   );
 });
@@ -52,7 +53,11 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/_next/webpack-hmr')) {
+  if (
+    url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/downloads/') ||
+    url.pathname.startsWith('/_next/webpack-hmr')
+  ) {
     return;
   }
 
