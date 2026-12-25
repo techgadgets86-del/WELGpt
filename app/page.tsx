@@ -17,6 +17,12 @@ import {
   QUIZ_URL,
   type QuizRoutineResult,
 } from "@/lib/quizRoutineBuilder";
+import {
+  classifyPlanTask,
+  saveUnifiedPlan,
+  toggleUnifiedTaskCompletion,
+  readLocalUnifiedPlan,
+} from "@/lib/unifiedPlanSync";
 
 const subscribeNoop = () => () => {};
 function getGreetingSnapshot(): string {
@@ -86,6 +92,11 @@ export default function Home() {
       try {
         localStorage.setItem(QUIZ_COMPLETED_KEY, "1");
         localStorage.setItem(QUIZ_RESULT_KEY, JSON.stringify(built));
+        saveUnifiedPlan(built.dailyPlan, {
+          goals: built.goals,
+          coachMessage: built.coachMessage,
+          quizResult: built,
+        });
       } catch {}
       window.history.replaceState({}, "", "/");
       if (!auth.currentUser) {
@@ -99,17 +110,28 @@ export default function Home() {
     }
 
     try {
-      const cached = localStorage.getItem(QUIZ_RESULT_KEY);
-      if (cached) {
-        const parsed = JSON.parse(cached) as QuizRoutineResult;
-        if (parsed?.dailyPlan?.date) {
-          queueMicrotask(() => {
-            setQuizResult(parsed);
-          });
-        }
+      const local = readLocalUnifiedPlan();
+      if (local.quizResult?.dailyPlan?.date) {
+        saveUnifiedPlan(local.plan || local.quizResult.dailyPlan, {
+          goals: local.goals,
+          coachMessage: local.coachMessage,
+          quizResult: local.quizResult,
+        });
+        queueMicrotask(() => {
+          setQuizResult(local.quizResult);
+        });
       }
     } catch {}
   }, []);
+
+  // Keep local unified store (Routine, WelBuddy, Sensei, Meditation, Quotes) synced with Firestore profile plan
+  useEffect(() => {
+    if (!profile?.dailyPlan?.date) return;
+    saveUnifiedPlan(profile.dailyPlan, {
+      goals: profile.goals,
+      coachMessage: profile.coachMessage,
+    });
+  }, [profile?.dailyPlan, profile?.goals, profile?.coachMessage]);
 
   // Persist quiz routine into Firestore once auth and profile have resolved
   useEffect(() => {
@@ -176,13 +198,18 @@ export default function Home() {
 
   const handleApplySuggestedPlan = async () => {
     if (!suggestedPlan) return;
+    const nextPlan = {
+      date: suggestedPlan.date,
+      morning: suggestedPlan.morning,
+      afternoon: suggestedPlan.afternoon,
+      evening: suggestedPlan.evening,
+    };
+    saveUnifiedPlan(nextPlan, {
+      goals: profile?.goals || selectedGoals,
+      coachMessage: suggestedPlan.coachMessage,
+    });
     await updateUserData({
-      dailyPlan: {
-        date: suggestedPlan.date,
-        morning: suggestedPlan.morning,
-        afternoon: suggestedPlan.afternoon,
-        evening: suggestedPlan.evening,
-      },
+      dailyPlan: nextPlan,
       coachMessage: suggestedPlan.coachMessage,
     });
     setSuggestedPlan(null);
@@ -191,23 +218,26 @@ export default function Home() {
   const handleKeepCurrentPlan = async () => {
     if (profile?.dailyPlan) {
       const todayDate = new Date().toISOString().split('T')[0];
-      await updateUserData({
-        dailyPlan: {
-          date: todayDate,
-          morning: (Array.isArray(profile.dailyPlan.morning) ? profile.dailyPlan.morning : []).map((t) => ({
-            ...t,
-            completed: false,
-          })),
-          afternoon: (Array.isArray(profile.dailyPlan.afternoon) ? profile.dailyPlan.afternoon : []).map((t) => ({
-            ...t,
-            completed: false,
-          })),
-          evening: (Array.isArray(profile.dailyPlan.evening) ? profile.dailyPlan.evening : []).map((t) => ({
-            ...t,
-            completed: false,
-          })),
-        },
+      const resetPlan = {
+        date: todayDate,
+        morning: (Array.isArray(profile.dailyPlan.morning) ? profile.dailyPlan.morning : []).map((t) => ({
+          ...t,
+          completed: false,
+        })),
+        afternoon: (Array.isArray(profile.dailyPlan.afternoon) ? profile.dailyPlan.afternoon : []).map((t) => ({
+          ...t,
+          completed: false,
+        })),
+        evening: (Array.isArray(profile.dailyPlan.evening) ? profile.dailyPlan.evening : []).map((t) => ({
+          ...t,
+          completed: false,
+        })),
+      };
+      saveUnifiedPlan(resetPlan, {
+        goals: profile?.goals || selectedGoals,
+        coachMessage: profile?.coachMessage,
       });
+      await updateUserData({ dailyPlan: resetPlan });
     }
     setSuggestedPlan(null);
   };
@@ -292,13 +322,20 @@ export default function Home() {
   };
 
   const handleSavePlan = () => {
-    if (user && generatedPlanPreview) {
-      updateUserData({ 
-        preferences: { ...profile?.preferences, feeling, obstacle, timeCommitment, dayType, fitnessLevel },
-        recentActivity: ["Generated AI Wellness Plan", ...(profile?.recentActivity || [])].slice(0, 10),
-        dailyPlan: { ...generatedPlanPreview.plan, date: new Date().toISOString().split("T")[0] },
-        coachMessage: generatedPlanPreview.coachMessage
+    if (generatedPlanPreview) {
+      const newPlan = { ...generatedPlanPreview.plan, date: new Date().toISOString().split("T")[0] };
+      saveUnifiedPlan(newPlan, {
+        goals: selectedGoals,
+        coachMessage: generatedPlanPreview.coachMessage,
       });
+      if (user) {
+        updateUserData({ 
+          preferences: { ...profile?.preferences, feeling, obstacle, timeCommitment, dayType, fitnessLevel },
+          recentActivity: ["Generated AI Wellness Plan", ...(profile?.recentActivity || [])].slice(0, 10),
+          dailyPlan: newPlan,
+          coachMessage: generatedPlanPreview.coachMessage
+        });
+      }
     }
     setOnboardingStep(0);
     setHasPlan(true);
@@ -339,9 +376,7 @@ export default function Home() {
   const activeCoachMessage = profile?.coachMessage || quizResult?.coachMessage;
 
   const handleToggleHomeTask = async (taskId: string, completed: boolean) => {
-    if (profile?.dailyPlan?.date) {
-      await toggleTaskComplete(taskId, completed);
-    }
+    await toggleUnifiedTaskCompletion(taskId, completed, { profile, updateUserData });
     if (quizResult) {
       const updatedPlan = {
         ...quizResult.dailyPlan,
@@ -768,52 +803,100 @@ export default function Home() {
                   {activePlan?.morning && activePlan.morning.length > 0 && (
                     <div>
                       <h4 className="text-violet-400 font-bold text-xs uppercase tracking-wider mb-3">Morning</h4>
-                      {activePlan.morning.map((task, i) => (
-                        <div key={task.id} onClick={() => handleToggleHomeTask(task.id, !task.completed)} className={`flex items-start gap-3 cursor-pointer hover:opacity-85 transition-opacity pb-4 ${i < activePlan.morning.length - 1 ? 'border-b border-white/5 mb-4' : ''}`}>
-                          <span className="text-2xl shrink-0">{task.completed ? '✅' : '☀️'}</span>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className={`font-bold text-base sm:text-lg ${task.completed ? 'text-gray-500 line-through' : 'text-white'}`}>{task.title}</span>
-                              {task.time && <span className="text-[11px] font-mono text-violet-300/80 shrink-0">{task.time}</span>}
+                      {activePlan.morning.map((task, i) => {
+                        const hub = classifyPlanTask(task);
+                        return (
+                          <div key={task.id} onClick={() => handleToggleHomeTask(task.id, !task.completed)} className={`flex items-start gap-3 cursor-pointer hover:opacity-85 transition-opacity pb-4 ${i < activePlan.morning.length - 1 ? 'border-b border-white/5 mb-4' : ''}`}>
+                            <span className="text-2xl shrink-0">{task.completed ? '✅' : '☀️'}</span>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className={`font-bold text-base sm:text-lg ${task.completed ? 'text-gray-500 line-through' : 'text-white'}`}>{task.title}</span>
+                                {task.time && <span className="text-[11px] font-mono text-violet-300/80 shrink-0">{task.time}</span>}
+                              </div>
+                              {task.desc && <p className="text-xs text-gray-400 mt-0.5 leading-relaxed">{task.desc}</p>}
+                              {!task.completed && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    router.push(hub.href);
+                                  }}
+                                  className="mt-2 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/5 hover:bg-violet-500/20 border border-white/10 hover:border-violet-400/40 text-[11px] font-semibold text-violet-200 transition-colors"
+                                >
+                                  <span>{hub.label}</span>
+                                  <span>&rarr;</span>
+                                </button>
+                              )}
                             </div>
-                            {task.desc && <p className="text-xs text-gray-400 mt-0.5 leading-relaxed">{task.desc}</p>}
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                   {activePlan?.afternoon && activePlan.afternoon.length > 0 && (
                     <div>
                       <h4 className="text-teal-400 font-bold text-xs uppercase tracking-wider mb-3">Afternoon</h4>
-                      {activePlan.afternoon.map((task, i) => (
-                        <div key={task.id} onClick={() => handleToggleHomeTask(task.id, !task.completed)} className={`flex items-start gap-3 cursor-pointer hover:opacity-85 transition-opacity pb-4 ${i < activePlan.afternoon.length - 1 ? 'border-b border-white/5 mb-4' : ''}`}>
-                          <span className="text-2xl shrink-0">{task.completed ? '✅' : '⚡'}</span>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className={`font-bold text-base sm:text-lg ${task.completed ? 'text-gray-500 line-through' : 'text-white'}`}>{task.title}</span>
-                              {task.time && <span className="text-[11px] font-mono text-teal-300/80 shrink-0">{task.time}</span>}
+                      {activePlan.afternoon.map((task, i) => {
+                        const hub = classifyPlanTask(task);
+                        return (
+                          <div key={task.id} onClick={() => handleToggleHomeTask(task.id, !task.completed)} className={`flex items-start gap-3 cursor-pointer hover:opacity-85 transition-opacity pb-4 ${i < activePlan.afternoon.length - 1 ? 'border-b border-white/5 mb-4' : ''}`}>
+                            <span className="text-2xl shrink-0">{task.completed ? '✅' : '⚡'}</span>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className={`font-bold text-base sm:text-lg ${task.completed ? 'text-gray-500 line-through' : 'text-white'}`}>{task.title}</span>
+                                {task.time && <span className="text-[11px] font-mono text-teal-300/80 shrink-0">{task.time}</span>}
+                              </div>
+                              {task.desc && <p className="text-xs text-gray-400 mt-0.5 leading-relaxed">{task.desc}</p>}
+                              {!task.completed && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    router.push(hub.href);
+                                  }}
+                                  className="mt-2 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/5 hover:bg-teal-500/20 border border-white/10 hover:border-teal-400/40 text-[11px] font-semibold text-teal-200 transition-colors"
+                                >
+                                  <span>{hub.label}</span>
+                                  <span>&rarr;</span>
+                                </button>
+                              )}
                             </div>
-                            {task.desc && <p className="text-xs text-gray-400 mt-0.5 leading-relaxed">{task.desc}</p>}
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                   {activePlan?.evening && activePlan.evening.length > 0 && (
                     <div>
                       <h4 className="text-orange-400 font-bold text-xs uppercase tracking-wider mb-3">Evening</h4>
-                      {activePlan.evening.map((task, i) => (
-                        <div key={task.id} onClick={() => handleToggleHomeTask(task.id, !task.completed)} className={`flex items-start gap-3 cursor-pointer hover:opacity-85 transition-opacity pb-4 ${i < activePlan.evening.length - 1 ? 'border-b border-white/5 mb-4' : ''}`}>
-                          <span className="text-2xl shrink-0">{task.completed ? '✅' : '🌙'}</span>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className={`font-bold text-base sm:text-lg ${task.completed ? 'text-gray-500 line-through' : 'text-white'}`}>{task.title}</span>
-                              {task.time && <span className="text-[11px] font-mono text-orange-300/80 shrink-0">{task.time}</span>}
+                      {activePlan.evening.map((task, i) => {
+                        const hub = classifyPlanTask(task);
+                        return (
+                          <div key={task.id} onClick={() => handleToggleHomeTask(task.id, !task.completed)} className={`flex items-start gap-3 cursor-pointer hover:opacity-85 transition-opacity pb-4 ${i < activePlan.evening.length - 1 ? 'border-b border-white/5 mb-4' : ''}`}>
+                            <span className="text-2xl shrink-0">{task.completed ? '✅' : '🌙'}</span>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className={`font-bold text-base sm:text-lg ${task.completed ? 'text-gray-500 line-through' : 'text-white'}`}>{task.title}</span>
+                                {task.time && <span className="text-[11px] font-mono text-orange-300/80 shrink-0">{task.time}</span>}
+                              </div>
+                              {task.desc && <p className="text-xs text-gray-400 mt-0.5 leading-relaxed">{task.desc}</p>}
+                              {!task.completed && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    router.push(hub.href);
+                                  }}
+                                  className="mt-2 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/5 hover:bg-orange-500/20 border border-white/10 hover:border-orange-400/40 text-[11px] font-semibold text-orange-200 transition-colors"
+                                >
+                                  <span>{hub.label}</span>
+                                  <span>&rarr;</span>
+                                </button>
+                              )}
                             </div>
-                            {task.desc && <p className="text-xs text-gray-400 mt-0.5 leading-relaxed">{task.desc}</p>}
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                </div>

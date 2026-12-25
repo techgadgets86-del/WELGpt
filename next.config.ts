@@ -2,6 +2,22 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   serverExternalPackages: ["firebase-admin"],
+  async rewrites() {
+    return {
+      beforeFiles: [
+        {
+          source: "/",
+          has: [{ type: "host", value: "(?<host>interviews\\..*)" }],
+          destination: "/interview",
+        },
+        {
+          source: "/schedule",
+          has: [{ type: "host", value: "(?<host>interviews\\..*)" }],
+          destination: "/interview",
+        },
+      ],
+    };
+  },
   async headers() {
     return [
       {

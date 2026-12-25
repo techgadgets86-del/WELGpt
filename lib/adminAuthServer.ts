@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { isOfficialAdminEmail } from './adminAuth';
 
 /**
@@ -8,10 +9,15 @@ export async function verifyAdminRequest(
   req: Request
 ): Promise<{ isAdmin: boolean; email?: string; error?: string }> {
   try {
-    // 1. Secret cron/admin key fallback (for automated telemetry scripts)
+    // 1. Secret cron/admin key fallback (timing-safe comparison)
     const adminKey = req.headers.get('x-admin-key');
-    if (adminKey && process.env.CRON_SECRET && adminKey === process.env.CRON_SECRET) {
-      return { isAdmin: true, email: 'admin@welgpt.space' };
+    const cronSecret = process.env.CRON_SECRET;
+    if (adminKey && cronSecret) {
+      const a = Buffer.from(adminKey, 'utf8');
+      const b = Buffer.from(cronSecret, 'utf8');
+      if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+        return { isAdmin: true, email: 'admin@welgpt.space' };
+      }
     }
 
     const authHeader = req.headers.get('authorization') || req.headers.get('Authorization');
@@ -27,6 +33,14 @@ export async function verifyAdminRequest(
     const { adminAuth } = await import('./firebaseAdmin');
     const decoded = await adminAuth.verifyIdToken(token);
     const email = decoded.email || null;
+
+    if (!decoded.email_verified) {
+      return {
+        isAdmin: false,
+        email: email || undefined,
+        error: 'Verified email required for administrator access',
+      };
+    }
 
     if (!isOfficialAdminEmail(email)) {
       return {

@@ -28,6 +28,10 @@ export default function ProtectedRoute({ children }: { children: React.ReactNode
   const pathname = usePathname();
   const didRedirectRef = useRef(false);
   const isClient = useSyncExternalStore(subscribeNoop, () => true, () => false);
+  const isInterviewHost =
+    isClient &&
+    typeof window !== "undefined" &&
+    window.location.hostname.toLowerCase().startsWith("interviews.");
 
   const isPublicRoute = (path: string) =>
     path === "/login" ||
@@ -35,6 +39,7 @@ export default function ProtectedRoute({ children }: { children: React.ReactNode
     path === "/pricing" ||
     path === "/welcome" ||
     path === "/download" ||
+    path.startsWith("/interview") ||
     path.startsWith("/welbuddy") ||
     path.startsWith("/ai-assistant") ||
     path.startsWith("/blog");
@@ -54,6 +59,7 @@ export default function ProtectedRoute({ children }: { children: React.ReactNode
   const hasQuizAccess = isClient && hasReturningQuizAccess();
   const shouldRedirectToQuiz =
     isClient &&
+    !isInterviewHost &&
     pathname === "/" &&
     !loading &&
     !hasQuizAccess &&
@@ -97,7 +103,20 @@ export default function ProtectedRoute({ children }: { children: React.ReactNode
   ]);
 
   // Wait for hydration and auth loading before rendering gated routes
-  if (!isClient || loading) {
+  if (!isClient) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#0a0a1a]">
+        <Loader2 className="w-8 h-8 text-violet-500 animate-spin" />
+      </div>
+    );
+  }
+
+  // Dedicated hiring subdomain (interviews.welgpt.com) bypasses login & quiz gates immediately
+  if (isInterviewHost || pathname.startsWith("/interview")) {
+    return <>{children}</>;
+  }
+
+  if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#0a0a1a]">
         <Loader2 className="w-8 h-8 text-violet-500 animate-spin" />

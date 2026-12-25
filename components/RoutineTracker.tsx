@@ -12,9 +12,9 @@ import BiohackingStack from "./BiohackingStack";
 import { 
   syncAllRoutineExercises, 
   syncExerciseToWelBuddyTasks, 
-  syncRoutineCompletionToWelBuddy, 
   isExerciseTask 
 } from "@/lib/welbuddyTaskSync";
+import { classifyPlanTask, toggleUnifiedTaskCompletion } from "@/lib/unifiedPlanSync";
 
 export interface Task {
   id: string;
@@ -46,7 +46,7 @@ export const INITIAL_EVENING_TASKS: Task[] = [
   { id: "e4", time: "09:30 PM", title: "Yoga Nidra", desc: "Non-sleep deep rest (NSDR) to transition into deep Delta sleep." }
 ];
 
-export default function RoutineTracker({ morningTasks = INITIAL_MORNING_TASKS, afternoonTasks = INITIAL_AFTERNOON_TASKS, eveningTasks = INITIAL_EVENING_TASKS, customTasks = [], customTitle = "Custom Routine", onGenerateCustom }: { morningTasks?: Task[], afternoonTasks?: Task[], eveningTasks?: Task[], customTasks?: Task[], customTitle?: string, onGenerateCustom?: () => void }) {
+export default function RoutineTracker({ morningTasks = INITIAL_MORNING_TASKS, afternoonTasks = INITIAL_AFTERNOON_TASKS, eveningTasks = INITIAL_EVENING_TASKS, customTasks = [], customTitle = "Custom Routine", onGenerateCustom, onToggleTask }: { morningTasks?: Task[], afternoonTasks?: Task[], eveningTasks?: Task[], customTasks?: Task[], customTitle?: string, onGenerateCustom?: () => void, onToggleTask?: (taskId: string, completed: boolean) => void }) {
   const [activeTab, setActiveTab] = useState<"morning" | "afternoon" | "evening" | "custom">("morning");
   const [completed, setCompleted] = useState<Set<string>>(new Set());
   const router = useRouter();
@@ -65,9 +65,12 @@ export default function RoutineTracker({ morningTasks = INITIAL_MORNING_TASKS, a
 
   useEffect(() => {
     const initialCompleted = new Set<string>();
+    [...morningTasks, ...afternoonTasks, ...eveningTasks, ...customTasks].forEach((t) => {
+      if (t.completed) initialCompleted.add(t.id);
+    });
     if (profile?.dailyPlan) {
-      (['morning', 'afternoon', 'evening'] as const).forEach(time => {
-        profile.dailyPlan![time]?.forEach(t => {
+      (['morning', 'afternoon', 'evening'] as const).forEach((time) => {
+        profile.dailyPlan![time]?.forEach((t) => {
           if (t.completed) initialCompleted.add(t.id);
         });
       });
@@ -75,32 +78,29 @@ export default function RoutineTracker({ morningTasks = INITIAL_MORNING_TASKS, a
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setCompleted(initialCompleted);
 
-    // Auto-sync all routine exercises into WelBuddy Tasks
+    // Auto-sync real routine exercises into WelBuddy Tasks (skip defaults when user has a plan)
     syncAllRoutineExercises({
       routineTasks: [...morningTasks, ...afternoonTasks, ...eveningTasks],
       customTasks,
       dailyPlan: profile?.dailyPlan,
+      skipDefaults: Boolean(profile?.dailyPlan?.date || morningTasks !== INITIAL_MORNING_TASKS),
     });
   }, [profile?.dailyPlan, morningTasks, afternoonTasks, eveningTasks, customTasks]);
 
   const currentTasks = activeTab === "morning" ? morningTasks : activeTab === "afternoon" ? afternoonTasks : activeTab === "evening" ? eveningTasks : customTasks;
-  const progress = Math.round((currentTasks.filter(t => completed.has(t.id)).length / currentTasks.length) * 100);
+  const progress = currentTasks.length > 0 ? Math.round((currentTasks.filter(t => completed.has(t.id)).length / currentTasks.length) * 100) : 0;
 
   const toggleTask = async (id: string) => {
     try { await Haptics.impact({ style: ImpactStyle.Light }); } catch(e) {}
     
+    const isCompleting = !completed.has(id);
     setCompleted(prev => {
       const newSet = new Set(prev);
-      const isCompleting = !newSet.has(id);
-      
       if (isCompleting) {
         newSet.add(id);
         addXP(10); // Reward XP for task completion!
-        
-        // Check if this completes the routine
-        if (newSet.size === currentTasks.length) {
+        if (currentTasks.every((t) => newSet.has(t.id))) {
           try { Haptics.notification({ type: NotificationType.Success }); } catch(e) {}
-          // Trigger Confetti!
           confetti({
             particleCount: 150,
             spread: 70,
@@ -111,25 +111,15 @@ export default function RoutineTracker({ morningTasks = INITIAL_MORNING_TASKS, a
       } else {
         newSet.delete(id);
       }
-
-      // Sync completion status to WelBuddy Tasks immediately
-      syncRoutineCompletionToWelBuddy(id, isCompleting);
-      
-      // Sync immediately with Firebase so it persists across tabs
-      if (profile?.dailyPlan) {
-        const newPlan = { ...profile.dailyPlan };
-        (['morning', 'afternoon', 'evening'] as const).forEach(time => {
-          if (newPlan[time]) {
-            newPlan[time] = newPlan[time].map(t => 
-              t.id === id ? { ...t, completed: isCompleting } : t
-            );
-          }
-        });
-        updateUserData({ dailyPlan: newPlan });
-      }
-      
       return newSet;
     });
+
+    // Propagate completion across Home, Quiz cache, WelBuddy Scheduler, WelBuddy Tasks, and Firestore
+    if (onToggleTask) {
+      await onToggleTask(id, isCompleting);
+    } else {
+      await toggleUnifiedTaskCompletion(id, isCompleting, { profile, updateUserData });
+    }
   };
 
   return (
@@ -302,8 +292,8 @@ export default function RoutineTracker({ morningTasks = INITIAL_MORNING_TASKS, a
                     <p className={`text-sm transition-colors duration-300 ${isDone ? "text-gray-600" : "text-gray-400"}`}>
                       {task.desc}
                     </p>
-                    <div className="flex flex-col sm:flex-row items-center gap-2 sm:gap-3 mt-4">
-                      {/* Timer & Tutorial Button for all tasks (especially exercises) */}
+                    <div className="flex flex-wrap items-center gap-2 sm:gap-3 mt-4">
+                      {/* Timer & Tutorial Button for all tasks */}
                       {!isDone && (
                         <button
                           onClick={(e) => {
@@ -313,11 +303,37 @@ export default function RoutineTracker({ morningTasks = INITIAL_MORNING_TASKS, a
                           className="w-full sm:w-fit justify-center px-4 py-3 sm:py-2 bg-indigo-600/20 hover:bg-indigo-600/40 border border-indigo-500/30 rounded-xl sm:rounded-lg text-indigo-300 font-medium text-sm flex items-center gap-2 transition-colors"
                         >
                           <Clock size={16} />
-                          Timer & Tutorial
+                          Timer &amp; Tutorial
                         </button>
                       )}
 
-                      {/* WelBuddy Task View Button for Exercises */}
+                      {/* Intentional Cross-Hub Action Button (Sensei / Meditation / Nutrition / WelBuddy) */}
+                      {!isDone && (() => {
+                        const hub = classifyPlanTask(task);
+                        const colorClass =
+                          hub.hub === "sensei"
+                            ? "bg-orange-500/15 hover:bg-orange-500/30 border-orange-400/35 text-orange-200"
+                            : hub.hub === "meditation"
+                            ? "bg-teal-600/20 hover:bg-teal-600/40 border-teal-500/30 text-teal-200"
+                            : hub.hub === "nutrition"
+                            ? "bg-emerald-600/20 hover:bg-emerald-600/35 border-emerald-500/30 text-emerald-200"
+                            : "bg-violet-600/20 hover:bg-violet-600/35 border-violet-500/30 text-violet-200";
+                        return (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (hub.hub === "sensei") syncExerciseToWelBuddyTasks(task);
+                              router.push(hub.href);
+                            }}
+                            className={`w-full sm:w-fit justify-center px-4 py-3 sm:py-2 border rounded-xl sm:rounded-lg font-medium text-sm flex items-center gap-2 transition-colors ${colorClass}`}
+                          >
+                            {hub.hub === "sensei" ? <Dumbbell size={16} /> : hub.hub === "meditation" ? <Sparkles size={16} /> : <Brain size={16} />}
+                            <span>{hub.label}</span>
+                          </button>
+                        );
+                      })()}
+
+                      {/* WelBuddy Task Sync shortcut for Exercises */}
                       {isExerciseTask(task.title, task.desc) && !isDone && (
                         <button
                           onClick={(e) => {
@@ -325,25 +341,11 @@ export default function RoutineTracker({ morningTasks = INITIAL_MORNING_TASKS, a
                             syncExerciseToWelBuddyTasks(task);
                             router.push("/coach");
                           }}
-                          className="w-full sm:w-fit justify-center px-4 py-3 sm:py-2 bg-teal-600/20 hover:bg-teal-600/40 border border-teal-500/30 rounded-xl sm:rounded-lg text-teal-300 font-medium text-sm flex items-center gap-2 transition-colors"
+                          className="w-full sm:w-fit justify-center px-4 py-3 sm:py-2 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl sm:rounded-lg text-gray-200 font-medium text-sm flex items-center gap-2 transition-colors"
                           title="Open this exercise in WelBuddy Tasks"
                         >
                           <Brain size={16} />
                           WelBuddy Task
-                        </button>
-                      )}
-
-                      {/* Sensei Button */}
-                      {activeTab === "custom" && !isDone && (
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            router.push(`/sensei?autoTarget=${encodeURIComponent(task.title)}`);
-                          }}
-                          className="w-full sm:w-fit justify-center px-4 py-3 sm:py-2 bg-fuchsia-600/20 hover:bg-fuchsia-600/40 border border-fuchsia-500/30 rounded-xl sm:rounded-lg text-fuchsia-300 font-medium text-sm flex items-center gap-2 transition-colors"
-                        >
-                          <Target size={16} />
-                          Train in Sensei
                         </button>
                       )}
                     </div>

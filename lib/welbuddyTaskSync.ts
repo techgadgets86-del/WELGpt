@@ -185,6 +185,7 @@ export function syncAllRoutineExercises(options?: {
   customTasks?: RoutineTaskInput[];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   dailyPlan?: any;
+  skipDefaults?: boolean;
 }): number {
   if (typeof window === "undefined") return 0;
 
@@ -207,30 +208,32 @@ export function syncAllRoutineExercises(options?: {
     if (Array.isArray(options.dailyPlan.evening)) candidates.push(...options.dailyPlan.evening);
   }
 
-  // 4. Default Routine Fallbacks (Kinetic Activation, Anaerobic Threshold, Somatic Vagus Reset)
-  candidates.push(
-    {
-      id: "m3",
-      time: "07:45 AM",
-      title: "Kinetic Activation",
-      desc: "20 minutes of Zone 2 movement or mobility stretching to spike core body temperature.",
-      durationMinutes: 20,
-    },
-    {
-      id: "a4",
-      time: "05:00 PM",
-      title: "Anaerobic Threshold",
-      desc: "High-intensity resistance training or cardiovascular interval work.",
-      durationMinutes: 35,
-    },
-    {
-      id: "r6",
-      time: "06:30 PM",
-      title: "Somatic Vagus Reset & Physical Decompression",
-      desc: "Spinal decompression, dead hangs, slow diaphragmatic nasal breathing, and physical boundary shift.",
-      durationMinutes: 20,
-    }
-  );
+  // 4. Default Routine Fallbacks (only when caller didn't supply a real user plan)
+  if (!options?.skipDefaults) {
+    candidates.push(
+      {
+        id: "m3",
+        time: "07:45 AM",
+        title: "Kinetic Activation",
+        desc: "20 minutes of Zone 2 movement or mobility stretching to spike core body temperature.",
+        durationMinutes: 20,
+      },
+      {
+        id: "a4",
+        time: "05:00 PM",
+        title: "Anaerobic Threshold",
+        desc: "High-intensity resistance training or cardiovascular interval work.",
+        durationMinutes: 35,
+      },
+      {
+        id: "r6",
+        time: "06:30 PM",
+        title: "Somatic Vagus Reset & Physical Decompression",
+        desc: "Spinal decompression, dead hangs, slow diaphragmatic nasal breathing, and physical boundary shift.",
+        durationMinutes: 20,
+      }
+    );
+  }
 
   let newlyAdded = 0;
   for (const candidate of candidates) {

@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { useAuth } from "@/lib/AuthContext";
 import { motion } from "framer-motion";
 import { RefreshCw, Loader2, X, Sparkles, List, Play, Plus, Activity, Headphones } from "lucide-react";
 import { useAudioFrequencies } from "@/lib/useAudioFrequencies";
@@ -10,33 +9,34 @@ import { onAuthStateChanged, User } from "firebase/auth";
 import { collection, addDoc, onSnapshot, query, orderBy } from "firebase/firestore";
 import { useEffect } from "react";
 import { AnimatePresence } from "framer-motion";
-import RoutineTracker, { INITIAL_MORNING_TASKS, INITIAL_EVENING_TASKS, Task } from "@/components/RoutineTracker";
+import RoutineTracker, { INITIAL_MORNING_TASKS, INITIAL_AFTERNOON_TASKS, INITIAL_EVENING_TASKS, Task } from "@/components/RoutineTracker";
 import { syncAllRoutineExercises } from "@/lib/welbuddyTaskSync";
+import { useUnifiedPlan } from "@/lib/unifiedPlanSync";
+import Link from "next/link";
 interface SavedRoutine { id: string; title: string; tasks: Task[]; createdAt?: string; }
 
 
 
 export default function RoutinePage() {
-  const { logActivity, profile } = useAuth();
+  const { plan: unifiedPlan, quizResult, focusThemeLabel, progressPercent, source, toggleTask, applyPlan } = useUnifiedPlan();
   const [morning, setMorning] = useState<Task[]>(INITIAL_MORNING_TASKS);
-  const [afternoon, setAfternoon] = useState<Task[]>([]);
+  const [afternoon, setAfternoon] = useState<Task[]>(INITIAL_AFTERNOON_TASKS);
   const [evening, setEvening] = useState<Task[]>(INITIAL_EVENING_TASKS);
   const [isOptimizing, setIsOptimizing] = useState(false);
   const [custom, setCustom] = useState<Task[]>([]);
   const [showCustomModal, setShowCustomModal] = useState(false);
   const [customPrompt, setCustomPrompt] = useState("");
 
-    // Load Daily Plan from Profile if it exists
+  // Sync Daily Routine with the active unified plan (Firestore profile, Quiz result, or local plan)
   useEffect(() => {
-    if (profile?.dailyPlan) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setMorning(profile.dailyPlan.morning || INITIAL_MORNING_TASKS);
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setAfternoon(profile.dailyPlan.afternoon || []);
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setEvening(profile.dailyPlan.evening || INITIAL_EVENING_TASKS);
+    if (unifiedPlan) {
+      queueMicrotask(() => {
+        setMorning(unifiedPlan.morning && unifiedPlan.morning.length > 0 ? unifiedPlan.morning : INITIAL_MORNING_TASKS);
+        setAfternoon(unifiedPlan.afternoon && unifiedPlan.afternoon.length > 0 ? unifiedPlan.afternoon : INITIAL_AFTERNOON_TASKS);
+        setEvening(unifiedPlan.evening && unifiedPlan.evening.length > 0 ? unifiedPlan.evening : INITIAL_EVENING_TASKS);
+      });
     }
-  }, [profile?.dailyPlan]);
+  }, [unifiedPlan]);
 
   // Persist draft prompt across page navigations
   useEffect(() => {
@@ -126,10 +126,17 @@ export default function RoutinePage() {
       const res = await fetch("/api/routine-optimize", { method: "POST" });
       const data = await res.json();
       if (data && data.morning && data.evening) {
+        const nextAfternoon = Array.isArray(data.afternoon) ? data.afternoon : afternoon;
         setMorning(data.morning);
+        setAfternoon(nextAfternoon);
         setEvening(data.evening);
-        // Automatically sync fresh optimized routine exercises to WelBuddy Tasks!
-        syncAllRoutineExercises({ routineTasks: [...data.morning, ...data.evening] });
+        // Save into unified plan store so Home, WelBuddy, Sensei, Meditation & Quotes stay synced!
+        await applyPlan({
+          date: new Date().toISOString().split("T")[0],
+          morning: data.morning,
+          afternoon: nextAfternoon,
+          evening: data.evening,
+        });
       }
     } catch (err) {
       console.error(err);
@@ -154,8 +161,26 @@ export default function RoutinePage() {
               transition={{ delay: 0.2 }}
               className="text-gray-400 text-sm md:text-lg max-w-2xl"
           >
-            Your personalized daily schedule based on your behavioral profile.
+            Your unified daily schedule synced with your WelGPT Plan, WelBuddy, Sensei, and Meditation Hub.
           </motion.p>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {source !== "none" ? (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-teal-500/15 border border-teal-400/30 text-teal-200 text-xs font-semibold">
+                <Sparkles size={12} />
+                <span>
+                  Synced with {quizResult?.summary ? `Quiz Plan (${quizResult.summary.age}y · ${quizResult.summary.frag}/100)` : "Your WelGPT Plan"} &bull; {focusThemeLabel} &bull; {progressPercent}% Done
+                </span>
+              </span>
+            ) : (
+              <Link
+                href="/quiz"
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-violet-500/15 hover:bg-violet-500/25 border border-violet-400/35 text-violet-200 text-xs font-semibold transition-colors"
+              >
+                <Sparkles size={12} />
+                <span>Take the 2-Min Quiz to Personalize This Routine &rarr;</span>
+              </Link>
+            )}
+          </div>
         </div>
         <div className="flex flex-wrap gap-2 sm:gap-4 self-stretch sm:self-start md:self-end">
           <motion.button 
@@ -198,7 +223,15 @@ export default function RoutinePage() {
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.4 }}
       >
-        <RoutineTracker morningTasks={morning} afternoonTasks={afternoon} eveningTasks={evening} customTasks={custom} customTitle={currentCustomTitle} onGenerateCustom={() => setShowCustomModal(true)} />
+        <RoutineTracker
+          morningTasks={morning}
+          afternoonTasks={afternoon}
+          eveningTasks={evening}
+          customTasks={custom}
+          customTitle={currentCustomTitle}
+          onGenerateCustom={() => setShowCustomModal(true)}
+          onToggleTask={toggleTask}
+        />
       </motion.div>
 
       {/* Custom Routine Modal */}

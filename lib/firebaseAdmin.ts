@@ -7,6 +7,14 @@ import type { Messaging } from 'firebase-admin/messaging';
 let firebaseApp: App | null = null;
 let cachedDb: Firestore | null = null;
 
+export function hasFirebaseAdminCredentials(): boolean {
+  return Boolean(
+    process.env.FIREBASE_PROJECT_ID &&
+      process.env.FIREBASE_CLIENT_EMAIL &&
+      process.env.FIREBASE_PRIVATE_KEY
+  );
+}
+
 function getOrInitApp(): App | null {
   if (firebaseApp) return firebaseApp;
   try {
@@ -33,18 +41,13 @@ function getOrInitApp(): App | null {
         return firebaseApp;
       } catch (e) {
         console.warn('[FirebaseAdmin] Failed initializing with cert:', e);
+        return null;
       }
     }
 
-    try {
-      firebaseApp = initializeApp({
-        projectId: projectId || 'welgpt-c7d90',
-      });
-      return firebaseApp;
-    } catch (e) {
-      console.warn('[FirebaseAdmin] Fallback initialization skipped:', e);
-      return null;
-    }
+    // Avoid calling initializeApp without credentials on non-GCP hosts (e.g. Hostinger),
+    // which otherwise stalls on GCP metadata lookups and throws unhandled rejections.
+    return null;
   } catch (e) {
     console.warn('[FirebaseAdmin] firebase-admin package unavailable:', e);
     return null;

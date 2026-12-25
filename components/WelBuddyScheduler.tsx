@@ -26,6 +26,15 @@ import {
   syncExerciseToWelBuddyTasks, 
   isExerciseTask 
 } from "@/lib/welbuddyTaskSync";
+import { useRouter } from "next/navigation";
+import { useAuth } from "@/lib/AuthContext";
+import {
+  classifyPlanTask,
+  isDefaultWelBuddySchedule,
+  planToWelBuddyBlocks,
+  readLocalUnifiedPlan,
+  toggleUnifiedTaskCompletion,
+} from "@/lib/unifiedPlanSync";
 
 export interface RoutineBlock {
   id: string;
@@ -154,6 +163,8 @@ export default function WelBuddyScheduler({
 }: {
   onOptimizeInChat?: (prompt: string) => void;
 }) {
+  const router = useRouter();
+  const { profile, updateUserData } = useAuth();
   const [blocks, setBlocks] = useState<RoutineBlock[]>([]);
   const [copiedCalendar, setCopiedCalendar] = useState(false);
   const [isOptimizing, setIsOptimizing] = useState(false);
@@ -162,25 +173,36 @@ export default function WelBuddyScheduler({
     let currentBlocks = DEFAULT_ROUTINE;
     const loadSaved = () => {
       const saved = localStorage.getItem("welbuddy_routine_schedule");
+      const localUnified = readLocalUnifiedPlan();
+      const activeUnifiedPlan = profile?.dailyPlan?.date ? profile.dailyPlan : localUnified.plan;
+      let parsed: RoutineBlock[] | null = null;
+
       if (saved) {
         try {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            currentBlocks = parsed;
-            setBlocks(parsed);
-          } else {
-            setBlocks(DEFAULT_ROUTINE);
-            localStorage.setItem("welbuddy_routine_schedule", JSON.stringify(DEFAULT_ROUTINE));
+          const maybe = JSON.parse(saved);
+          if (Array.isArray(maybe) && maybe.length > 0) {
+            parsed = maybe;
           }
-        } catch (e) {
-          setBlocks(DEFAULT_ROUTINE);
+        } catch {}
+      }
+
+      // If user has a real Quiz or Home Plan and scheduler is empty or still default baseline, hydrate from it!
+      if (activeUnifiedPlan && (!parsed || isDefaultWelBuddySchedule(parsed))) {
+        const converted = planToWelBuddyBlocks(activeUnifiedPlan);
+        if (converted.length > 0) {
+          currentBlocks = converted;
+          setBlocks(converted);
+          localStorage.setItem("welbuddy_routine_schedule", JSON.stringify(converted));
         }
+      } else if (parsed) {
+        currentBlocks = parsed;
+        setBlocks(parsed);
       } else {
         setBlocks(DEFAULT_ROUTINE);
         localStorage.setItem("welbuddy_routine_schedule", JSON.stringify(DEFAULT_ROUTINE));
       }
 
-      // Auto-sync physical routine exercises to WelBuddy Tasks
+      // Auto-sync real physical routine exercises to WelBuddy Tasks
       syncAllRoutineExercises({
         routineTasks: currentBlocks.map((b: RoutineBlock) => ({
           id: b.id,
@@ -188,37 +210,42 @@ export default function WelBuddyScheduler({
           title: b.title,
           desc: b.description,
           durationMinutes: b.durationMinutes,
-        }))
+        })),
+        skipDefaults: Boolean(activeUnifiedPlan),
       });
     };
 
     loadSaved();
 
-    // Listen for live routine updates extracted by Co-Pilot AI
+    // Listen for live routine updates extracted by Co-Pilot AI or unified plan updates
     window.addEventListener("welbuddy_routine_updated", loadSaved);
+    window.addEventListener("welgpt_plan_updated", loadSaved);
     window.addEventListener("storage", loadSaved);
     return () => {
       window.removeEventListener("welbuddy_routine_updated", loadSaved);
+      window.removeEventListener("welgpt_plan_updated", loadSaved);
       window.removeEventListener("storage", loadSaved);
     };
-  }, []);
+  }, [profile?.dailyPlan]);
 
   const saveBlocks = (updated: RoutineBlock[]) => {
     setBlocks(updated);
     localStorage.setItem("welbuddy_routine_schedule", JSON.stringify(updated));
   };
 
-  const handleToggleBlock = (id: string) => {
+  const handleToggleBlock = async (id: string) => {
+    let nextCompleted = false;
     const updated = blocks.map((b) => {
       if (b.id === id) {
-        const next = !b.completed;
-        if (next) playTone(640, 0.08);
+        nextCompleted = !b.completed;
+        if (nextCompleted) playTone(640, 0.08);
         else playTone(360, 0.06);
-        return { ...b, completed: next };
+        return { ...b, completed: nextCompleted };
       }
       return b;
     });
     saveBlocks(updated);
+    await toggleUnifiedTaskCompletion(id, nextCompleted, { profile, updateUserData });
   };
 
   const handleResetSchedule = () => {
@@ -432,6 +459,21 @@ export default function WelBuddyScheduler({
                   <p className="text-gray-400 text-xs sm:text-sm mt-1 leading-relaxed break-words">
                     {b.description}
                   </p>
+
+                  {!b.completed && (() => {
+                    const hub = classifyPlanTask({ id: b.id, time: b.time, title: b.title, desc: b.description });
+                    if (hub.hub === "welbuddy") return null;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => router.push(hub.href)}
+                        className="mt-2.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/5 hover:bg-teal-500/20 border border-white/10 hover:border-teal-400/40 text-[11px] font-semibold text-teal-200 transition-colors"
+                      >
+                        <span>{hub.label}</span>
+                        <ArrowRight size={11} />
+                      </button>
+                    );
+                  })()}
                 </div>
               </div>
             </motion.div>

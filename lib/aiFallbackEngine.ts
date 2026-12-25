@@ -94,7 +94,8 @@ export async function generateWithFallbacks(prompt: string): Promise<string> {
         },
         body: JSON.stringify({
           messages: [{ role: "user", content: prompt }]
-        })
+        }),
+        signal: AbortSignal.timeout(3500)
       });
       if (!res.ok) throw new Error(`Bytez HTTP ${res.status}`);
       const data = await res.json();

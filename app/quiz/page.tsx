@@ -29,6 +29,8 @@ import {
   QUIZ_COMPLETED_KEY,
   QUIZ_RESULT_KEY,
 } from "@/lib/quizRoutineBuilder";
+import { useAuth } from "@/lib/AuthContext";
+import { saveUnifiedPlan } from "@/lib/unifiedPlanSync";
 
 interface Question {
   id: number;
@@ -167,6 +169,7 @@ const QUESTIONS: Question[] = [
 
 export default function AppQuizPage() {
   const router = useRouter();
+  const { user, updateUserData } = useAuth();
   const [currentStep, setCurrentStep] = useState(0);
   const [answers, setAnswers] = useState<Record<number, number>>({});
   const [selectedOptionIndex, setSelectedOptionIndex] = useState<Record<number, number>>({});
@@ -262,14 +265,26 @@ export default function AppQuizPage() {
     };
   }, [clearAudioResources, clearStageTimers]);
 
-  // Persist generated routine once when result screen becomes visible
+  // Persist generated routine once when result screen becomes visible (syncs ALL hubs)
   useEffect(() => {
     if (!showResult || typeof window === "undefined") return;
     try {
+      saveUnifiedPlan(builtRoutine.dailyPlan, {
+        goals: builtRoutine.goals,
+        coachMessage: builtRoutine.coachMessage,
+        quizResult: builtRoutine,
+      });
       localStorage.setItem(QUIZ_COMPLETED_KEY, "1");
       localStorage.setItem(QUIZ_RESULT_KEY, JSON.stringify(builtRoutine));
     } catch {}
-  }, [showResult, builtRoutine]);
+    if (user) {
+      updateUserData({
+        dailyPlan: builtRoutine.dailyPlan,
+        goals: builtRoutine.goals,
+        coachMessage: builtRoutine.coachMessage,
+      }).catch(() => {});
+    }
+  }, [showResult, builtRoutine, user, updateUserData]);
 
   const stopAudio = useCallback(() => {
     clearAudioResources();

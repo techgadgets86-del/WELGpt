@@ -4,12 +4,13 @@ import { useState, useEffect, useRef } from "react";
 import { useAuth } from "@/lib/AuthContext";
 import { useAudioFrequencies } from "@/lib/useAudioFrequencies";
 import { motion, AnimatePresence, useMotionValue, useTransform } from "framer-motion";
-import { Play, X, Activity, Sparkles, Flame, Shield, Zap, Target, Bot, Loader2, Plus, List } from "lucide-react";
+import { Play, X, Activity, Sparkles, Flame, Shield, Zap, Target, Bot, Loader2, Plus, List, CheckCircle2, Check } from "lucide-react";
 import { MagicCard } from "@/components/ui/magic-card";
 import { auth, db } from "@/lib/firebase";
 import { collection, addDoc, onSnapshot, query, orderBy } from "firebase/firestore";
 import AnimatedGuide from "@/components/AnimatedGuide";
 import { syncExerciseToWelBuddyTasks } from "@/lib/welbuddyTaskSync";
+import { useUnifiedPlan } from "@/lib/unifiedPlanSync";
 
 type BodyPart = string | null;
 interface SavedRoutine { id: string; title: string; color: string; description: string; exercise: string; duration?: number; }
@@ -130,8 +131,47 @@ export default function SenseiPage() {
 
   const [showQuestionnaire, setShowQuestionnaire] = useState(true);
   const [isOptimizing, setIsOptimizing] = useState(false);
-  const { user, profile, addXP, logActivity } = useAuth();
+  const { user, addXP, logActivity } = useAuth();
+  const { allTasks, quizResult, source: planSource, toggleTask, hydrated: planHydrated } = useUnifiedPlan();
+  const [activePlanTaskId, setActivePlanTaskId] = useState<string | null>(null);
   const { playingId, toggleSound, stopAudio } = useAudioFrequencies();
+
+  // Auto-skip redundant calibration modal if the user already completed the Quiz or has an active Plan
+  useEffect(() => {
+    if (!planHydrated) return;
+    if (planSource !== "none" || quizResult?.summary) {
+      queueMicrotask(() => setShowQuestionnaire(false));
+    }
+  }, [planHydrated, planSource, quizResult?.summary]);
+
+  // Sensei tasks pulled directly from the user's active Plan (or Quiz-tailored somatic recommendations)
+  const syncedSenseiTasks = allTasks.filter((t) => t.hubLink.hub === "sensei");
+  const recommendedFallbackTasks =
+    syncedSenseiTasks.length > 0
+      ? []
+      : [
+          {
+            id: "sensei-rec-walk",
+            time: "01:30 PM",
+            title:
+              (quizResult?.summary?.q?.[3] ?? 2) >= 3
+                ? "20-Min Ultradian Recovery Walk"
+                : "15-Min Zone 2 Energy Reset Walk",
+            desc: "Outdoor steady-state cardio to clear adenosine and eliminate afternoon brain fog.",
+            completed: false,
+            part: "chest" as const,
+            cardio: true,
+          },
+          {
+            id: "sensei-rec-posture",
+            time: "05:30 PM",
+            title: "Spinal Mobility & Posture Decompression",
+            desc: "Counter desk-hunch tension from deep work blocks with core bracing and dead hangs.",
+            completed: false,
+            part: "core" as const,
+            cardio: false,
+          },
+        ];
     const [savedRoutines, setSavedRoutines] = useState<SavedRoutine[]>([]) 
   const [showRoutinesMenu, setShowRoutinesMenu] = useState(false);
 
@@ -186,8 +226,42 @@ export default function SenseiPage() {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const autoTarget = params.get('autoTarget');
+      const planTaskId = params.get('planTaskId');
+      const part = params.get('part');
+      const mode = params.get('mode');
+      const taskTitle = params.get('taskTitle');
+
+      if (planTaskId) {
+        queueMicrotask(() => {
+          setShowQuestionnaire(false);
+          setActivePlanTaskId(planTaskId);
+          const cardio = mode === 'cardio';
+          setIsCardioMode(cardio);
+          const validParts = ['chest', 'core', 'arms', 'legs', 'shoulders'];
+          const resolvedPart = validParts.includes(part || '') ? (part as string) : (cardio ? 'chest' : 'core');
+          const targetMap = cardio ? CARDIO_BODY_DATA : INITIAL_BODY_DATA;
+          const base = targetMap[resolvedPart];
+          setBodyData({
+            ...targetMap,
+            ...(taskTitle
+              ? {
+                  [resolvedPart]: {
+                    ...base,
+                    title: taskTitle,
+                  },
+                }
+              : {}),
+          });
+          setActiveExercise(resolvedPart);
+          setTimeLeft(base.duration);
+        });
+        window.history.replaceState({}, '', window.location.pathname);
+        return;
+      }
+
       if (autoTarget) {
         setTimeout(() => {
+          setShowQuestionnaire(false);
           setCustomTargetPrompt(autoTarget);
           setShowCustomTargetModal(true);
         }, 0);
@@ -312,22 +386,53 @@ export default function SenseiPage() {
     if (activeExercise && timeLeft > 0) {
       interval = setInterval(() => setTimeLeft((prev) => prev - 1), 1000);
     } else if (timeLeft === 0 && activeExercise) {
-      setTimeout(() => setActiveExercise(null), 0);
+      const finishedTitle = bodyData[activeExercise]?.title || activeExercise;
+      const linkedTaskId = activePlanTaskId;
+      setTimeout(() => {
+        setActiveExercise(null);
+        setActivePlanTaskId(null);
+      }, 0);
       stopAudio();
       addXP(50);
-      logActivity(`Completed Sensei Protocol: ${bodyData[activeExercise].title}`);
+      logActivity(`Completed Sensei Protocol: ${finishedTitle}`);
+      if (linkedTaskId && !linkedTaskId.startsWith("sensei-rec-")) {
+        toggleTask(linkedTaskId, true).catch(() => {});
+      }
     }
     return () => clearInterval(interval);
-  }, [activeExercise, timeLeft, addXP, stopAudio]);
+  }, [activeExercise, timeLeft, addXP, stopAudio, bodyData, activePlanTaskId, logActivity, toggleTask]);
 
-  const startExercise = (part: BodyPart) => {
+  const startExercise = (part: BodyPart, planTaskId?: string | null) => {
     if (!part) return;
+    setActivePlanTaskId(planTaskId ?? null);
     setActiveExercise(part);
     setTimeLeft(bodyData[part].duration);
   };
 
+  const launchSyncedPlanTask = (
+    taskId: string,
+    title: string,
+    part: "chest" | "core" | "arms" | "legs" | "shoulders",
+    cardio: boolean
+  ) => {
+    const baseMap = cardio ? CARDIO_BODY_DATA : INITIAL_BODY_DATA;
+    const base = baseMap[part];
+    setIsCardioMode(cardio);
+    setBodyData({
+      ...baseMap,
+      [part]: { ...base, title },
+    });
+    setActivePlanTaskId(taskId);
+    setActiveExercise(part);
+    setTimeLeft(base.duration);
+    if (!taskId.startsWith("sensei-rec-")) {
+      syncExerciseToWelBuddyTasks({ id: taskId, title, category: "Sensei Training" });
+    }
+  };
+
   const endExercise = () => {
     setActiveExercise(null);
+    setActivePlanTaskId(null);
     setTimeLeft(0);
     stopAudio();
   };
@@ -438,22 +543,135 @@ export default function SenseiPage() {
         <motion.div 
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
-          className="flex items-center gap-2 bg-[#111127] border border-white/10 p-1.5 rounded-full"
+          className="flex flex-wrap items-center gap-2"
         >
-          <button 
-            onClick={() => setIsCardioMode(false)}
-            className={`px-6 py-2 rounded-full text-sm font-bold transition-all ${!isCardioMode ? 'bg-orange-500 text-white shadow-lg' : 'text-gray-400 hover:text-white'}`}
+          <button
+            type="button"
+            onClick={() => setShowQuestionnaire(true)}
+            className="px-4 py-2 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-gray-200 flex items-center gap-1.5 transition-all"
           >
-            Strength
+            <Bot size={14} className="text-teal-300" />
+            <span>Calibrate Profile</span>
           </button>
-          <button 
-            onClick={() => setIsCardioMode(true)}
-            className={`px-6 py-2 rounded-full text-sm font-bold transition-all ${isCardioMode ? 'bg-pink-500 text-white shadow-lg' : 'text-gray-400 hover:text-white'}`}
-          >
-            Cardio
-          </button>
+          <div className="flex items-center gap-1.5 bg-[#111127] border border-white/10 p-1.5 rounded-full">
+            <button 
+              onClick={() => setIsCardioMode(false)}
+              className={`px-5 py-1.5 rounded-full text-sm font-bold transition-all ${!isCardioMode ? 'bg-orange-500 text-white shadow-lg' : 'text-gray-400 hover:text-white'}`}
+            >
+              Strength
+            </button>
+            <button 
+              onClick={() => setIsCardioMode(true)}
+              className={`px-5 py-1.5 rounded-full text-sm font-bold transition-all ${isCardioMode ? 'bg-pink-500 text-white shadow-lg' : 'text-gray-400 hover:text-white'}`}
+            >
+              Cardio
+            </button>
+          </div>
         </motion.div>
       </header>
+
+      {/* Synced From Your Active Plan */}
+      <section className="mb-8">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-orange-500/15 border border-orange-400/35 text-orange-200 text-[11px] font-bold uppercase tracking-wider">
+              <Sparkles size={12} />
+              {syncedSenseiTasks.length > 0 ? "Synced From Your Active Plan" : "Recommended For Your Plan"}
+            </span>
+            {quizResult?.summary && (
+              <span className="text-xs text-gray-400">
+                Quiz Calibrated ({quizResult.summary.age}y Attention Age)
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          {syncedSenseiTasks.map((task) => (
+            <div
+              key={task.id}
+              className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all ${
+                task.completed
+                  ? "bg-white/5 border-white/10 opacity-70"
+                  : "bg-[#111127] border-orange-400/25 hover:border-orange-400/50"
+              }`}
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 mb-1">
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/10 text-gray-300">
+                    {task.time}
+                  </span>
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-orange-300">
+                    {task.hubLink.badge}
+                  </span>
+                  {task.completed && (
+                    <span className="text-[10px] font-bold text-emerald-300 inline-flex items-center gap-1">
+                      <CheckCircle2 size={11} /> Done
+                    </span>
+                  )}
+                </div>
+                <h3 className={`text-sm sm:text-base font-bold ${task.completed ? "line-through text-gray-400" : "text-white"}`}>
+                  {task.title}
+                </h3>
+                {task.desc && <p className="text-xs text-gray-400 mt-0.5 line-clamp-2">{task.desc}</p>}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {!task.completed && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      launchSyncedPlanTask(
+                        task.id,
+                        task.title,
+                        task.hubLink.senseiPart || "core",
+                        Boolean(task.hubLink.senseiCardio)
+                      )
+                    }
+                    className="px-3.5 py-2 rounded-xl bg-orange-500 hover:bg-orange-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 transition-colors"
+                  >
+                    <Play size={13} />
+                    <span>Start</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => toggleTask(task.id, !task.completed)}
+                  className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-gray-200 flex items-center gap-1 transition-colors"
+                >
+                  <Check size={13} />
+                  <span>{task.completed ? "Undo" : "Mark Done"}</span>
+                </button>
+              </div>
+            </div>
+          ))}
+          {recommendedFallbackTasks.map((rec) => (
+            <div
+              key={rec.id}
+              className="p-4 rounded-2xl border bg-[#111127] border-white/10 hover:border-orange-400/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 mb-1">
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/10 text-gray-300">
+                    {rec.time}
+                  </span>
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-teal-300">
+                    {rec.cardio ? "Cardio Pairing" : "Posture Pairing"}
+                  </span>
+                </div>
+                <h3 className="text-sm sm:text-base font-bold text-white">{rec.title}</h3>
+                <p className="text-xs text-gray-400 mt-0.5">{rec.desc}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => launchSyncedPlanTask(rec.id, rec.title, rec.part, rec.cardio)}
+                className="shrink-0 px-3.5 py-2 rounded-xl bg-orange-500/20 hover:bg-orange-500/35 border border-orange-400/40 text-orange-200 font-bold text-xs flex items-center gap-1.5 transition-colors"
+              >
+                <Play size={13} />
+                <span>Start Guided</span>
+              </button>
+            </div>
+          ))}
+        </div>
+      </section>
 
       <div className="flex-1 flex flex-col md:flex-row gap-8 relative">
         {/* Left Side: 3D Holographic Sensei Model */}
@@ -733,7 +951,28 @@ export default function SenseiPage() {
               <h2 className="text-5xl md:text-7xl font-bold text-white mb-4 uppercase tracking-tight">
                 {bodyData[activeExercise].exercise}
               </h2>
-              <p className="text-2xl text-gray-400 mb-16">{bodyData[activeExercise].title} Protocol</p>
+              <p className="text-2xl text-gray-400 mb-6">{bodyData[activeExercise].title} Protocol</p>
+              {activePlanTaskId && !activePlanTaskId.startsWith("sensei-rec-") && (
+                <div className="mb-10 flex flex-wrap items-center justify-center gap-3">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-teal-500/15 border border-teal-400/40 text-teal-200 text-xs font-bold uppercase tracking-wider">
+                    <Sparkles size={12} />
+                    Linked to Today&apos;s Plan
+                  </span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await toggleTask(activePlanTaskId, true);
+                      addXP(50);
+                      logActivity(`Completed Synced Sensei Task: ${bodyData[activeExercise].title}`);
+                      endExercise();
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-xs transition-colors"
+                  >
+                    <CheckCircle2 size={14} />
+                    <span>Complete &amp; Sync to Plan</span>
+                  </button>
+                </div>
+              )}
               
               <div className="relative inline-flex items-center justify-center">
                 <svg className="w-64 h-64 md:w-80 md:h-80 transform -rotate-90">

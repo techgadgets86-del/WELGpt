@@ -2,12 +2,42 @@
 
 import { useState, useRef, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Sparkles, Share2, Download, Image as ImageIcon, PaintBucket, Loader2 } from "lucide-react";
+import { Sparkles, Share2, Download, Image as ImageIcon, PaintBucket, Loader2, ArrowRight, Brain } from "lucide-react";
 import Image from "next/image";
+import Link from "next/link";
 import * as htmlToImage from "html-to-image";
 import { useAuth } from "@/lib/AuthContext";
+import { useUnifiedPlan, scoreQuoteForTheme, FOCUS_THEME_LABELS, type FocusTheme } from "@/lib/unifiedPlanSync";
 import OFFLINE_QUOTES from "@/lib/fallback-quotes.json";
 import FALLBACK_IMAGES from "@/lib/fallback-images.json";
+
+const CURATED_THEME_QUOTES: Record<FocusTheme, Array<{ quote: string; author: string }>> = {
+  focus: [
+    { quote: "Guard one 90-minute block of single-tab focus today, and you outpace a week of fragmented busyness.", author: "WelGPT Focus Protocol" },
+    { quote: "Attention is the currency of your mind—spend it deliberately on what moves your life forward.", author: "WelGPT Neuro-Lab" },
+    { quote: "Clarity arrives the moment you close the extra tabs and commit to the one task in front of you.", author: "WelGPT Operator" },
+  ],
+  detox: [
+    { quote: "When you drop cheap dopamine loops, your natural drive and quiet confidence return faster than you expect.", author: "WelGPT Detox Protocol" },
+    { quote: "Restraint from constant scrolling is not restriction—it is reclaiming ownership of your own thoughts.", author: "WelGPT Neuro-Lab" },
+    { quote: "Silence resets what notifications break; give your nervous system room to breathe before you react.", author: "WelGPT Stoic Guide" },
+  ],
+  habits: [
+    { quote: "Never miss twice: one imperfect day is human, but restarting today makes the habit unbreakable.", author: "WelGPT Behavioral Systems" },
+    { quote: "Motivation gets you started on day one; small, automatic anchors carry you through day twenty-one.", author: "WelGPT Daily OS" },
+    { quote: "Execute the next small block on your schedule—discipline compounds quietly into identity.", author: "WelGPT Habit Lab" },
+  ],
+  sleep: [
+    { quote: "A calm evening is tomorrow's competitive edge; dim the lights and let your nervous system recover deeply.", author: "WelGPT Circadian Engine" },
+    { quote: "Rest is not the opposite of productivity—it is the biological fuel that restores razor-sharp focus.", author: "WelGPT Recovery Lab" },
+    { quote: "Peace comes from slowing the breath, lowering the noise, and honoring your body's natural rhythm.", author: "WelGPT NSDR Guide" },
+  ],
+  energy: [
+    { quote: "Move the body first and the mind follows—clean energy turns resistance into steady momentum.", author: "WelGPT Somatic Protocol" },
+    { quote: "Steady fuel, deliberate breath, and daily movement keep your prefrontal cortex sharp all afternoon.", author: "WelGPT Bio-Sync" },
+    { quote: "Strength is built when you choose physical alignment over screen fatigue.", author: "WelGPT Sensei" },
+  ],
+};
 
 const PAPER_TEXTURES = [
   "https://images.unsplash.com/photo-1601662528567-526cd06f6582?q=80&w=1080&auto=format&fit=crop", // standard crumpled
@@ -21,32 +51,96 @@ const PAPER_TEXTURES = [
 
 export default function InspirationPage() {
   const { logActivity, addXP } = useAuth();
-  const [quote, setQuote] = useState("Peace comes from within. Do not seek it without.");
-  const [author, setAuthor] = useState("Siddhartha Gautama");
+  const {
+    focusTheme,
+    focusThemeLabel,
+    goals,
+    quizResult,
+    nextPendingTask,
+    progressPercent,
+    source: planSource,
+    hydrated,
+  } = useUnifiedPlan();
+
+  const [selectedTheme, setSelectedTheme] = useState<FocusTheme>("focus");
+  const [userPickedTheme, setUserPickedTheme] = useState(false);
+  const [quote, setQuote] = useState(CURATED_THEME_QUOTES.focus[0].quote);
+  const [author, setAuthor] = useState(CURATED_THEME_QUOTES.focus[0].author);
   const [isLoading, setIsLoading] = useState(false);
+  const [isAiTailoring, setIsAiTailoring] = useState(false);
   const [bgMode, setBgMode] = useState<"gradient" | "realistic" | "paper">("gradient");
   const [bgSeed, setBgSeed] = useState(1);
   const [isGenerating, setIsGenerating] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
 
-  const fetchNewQuote = async () => {
-    setIsLoading(true);
-    setBgSeed(Date.now()); // Change realistic background instantly
+  const activeTheme = userPickedTheme ? selectedTheme : focusTheme;
 
-    // Using the requested offline JSON Database for maximum stability and instant loading
-    setTimeout(() => {
-      const randomQuote = OFFLINE_QUOTES[Math.floor(Math.random() * OFFLINE_QUOTES.length)];
-      setQuote(randomQuote.quote);
-      setAuthor(randomQuote.author);
-      setIsLoading(false);
-    }, 400); // slight delay for smooth UI loading transition
+  const pickThemeMatchedQuote = (theme: FocusTheme) => {
+    const matchedOffline = OFFLINE_QUOTES.filter((q) => scoreQuoteForTheme(q.quote, theme) > 0);
+    const pool = [...CURATED_THEME_QUOTES[theme], ...matchedOffline];
+    if (pool.length === 0) return OFFLINE_QUOTES[Math.floor(Math.random() * OFFLINE_QUOTES.length)];
+    return pool[Math.floor(Math.random() * pool.length)];
   };
 
-  const applyOfflineFallback = () => {
-    const randomQuote = OFFLINE_QUOTES[Math.floor(Math.random() * OFFLINE_QUOTES.length)];
-    setQuote(randomQuote.quote);
-    setAuthor(randomQuote.author);
-    setIsLoading(false);
+  // Auto-sync initial quote with the user's active Plan/Quiz focus theme
+  useEffect(() => {
+    if (!hydrated || userPickedTheme) return;
+    const curated = CURATED_THEME_QUOTES[focusTheme][0];
+    if (curated) {
+      queueMicrotask(() => {
+        setSelectedTheme(focusTheme);
+        setQuote(curated.quote);
+        setAuthor(curated.author);
+      });
+    }
+  }, [hydrated, focusTheme, userPickedTheme]);
+
+  const fetchNewQuote = async (themeOverride?: FocusTheme) => {
+    const targetTheme = themeOverride || activeTheme;
+    setIsLoading(true);
+    setBgSeed(Date.now());
+    setTimeout(() => {
+      const next = pickThemeMatchedQuote(targetTheme);
+      setQuote(next.quote);
+      setAuthor(next.author);
+      setIsLoading(false);
+    }, 280);
+  };
+
+  const handleAiTailorQuote = async () => {
+    setIsAiTailoring(true);
+    setBgSeed(Date.now());
+    try {
+      const res = await fetch("/api/quote", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          focusTheme: activeTheme,
+          focusThemeLabel: FOCUS_THEME_LABELS[activeTheme],
+          goals,
+          nextTaskTitle: nextPendingTask?.title,
+          attentionAge: quizResult?.summary?.age,
+          fragmentationScore: quizResult?.summary?.frag,
+        }),
+      });
+      const data = await res.json();
+      if (data?.quote && data?.author) {
+        setQuote(data.quote);
+        setAuthor(data.author);
+        addXP(5);
+        logActivity("Generated AI quote synced to daily plan");
+      } else {
+        const next = pickThemeMatchedQuote(activeTheme);
+        setQuote(next.quote);
+        setAuthor(next.author);
+      }
+    } catch {
+      const next = pickThemeMatchedQuote(activeTheme);
+      setQuote(next.quote);
+      setAuthor(next.author);
+    } finally {
+      setIsAiTailoring(false);
+    }
   };
 
   const generateImageDataUrl = async () => {
@@ -144,7 +238,61 @@ export default function InspirationPage() {
         >
           Daily <span className="text-transparent bg-clip-text bg-gradient-to-r from-teal-400 to-violet-400">Inspiration.</span>
         </motion.h1>
+        <p className="text-sm text-gray-400 max-w-md mx-auto">
+          Mindset shifts matched to your active WelGPT plan, focus theme, and next pending protocol.
+        </p>
       </header>
+
+      {/* Synced Plan Banner */}
+      <div className="w-full max-w-lg mb-5 px-2 sm:px-0">
+        <div className="p-3.5 rounded-2xl bg-[#111127]/90 border border-teal-400/25 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <Sparkles size={14} className="text-teal-300 shrink-0" />
+            <span className="text-xs font-semibold text-teal-200 truncate">
+              {planSource !== "none"
+                ? `Synced: ${focusThemeLabel} • ${progressPercent}% Complete`
+                : `Theme: ${FOCUS_THEME_LABELS[activeTheme]}`}
+            </span>
+          </div>
+          {nextPendingTask ? (
+            <Link
+              href={nextPendingTask.hubLink.href}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-violet-500/20 hover:bg-violet-500/35 border border-violet-400/35 text-[11px] font-semibold text-violet-200 transition-colors max-w-full truncate"
+            >
+              <span className="truncate">Next: {nextPendingTask.title}</span>
+              <ArrowRight size={11} className="shrink-0" />
+            </Link>
+          ) : (
+            <Link
+              href="/routine"
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-violet-300 hover:text-white"
+            >
+              <span>View Plan</span>
+              <ArrowRight size={11} />
+            </Link>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center justify-center gap-1.5 mt-3">
+          {(Object.keys(FOCUS_THEME_LABELS) as FocusTheme[]).map((tKey) => (
+            <button
+              key={tKey}
+              type="button"
+              onClick={() => {
+                setUserPickedTheme(true);
+                setSelectedTheme(tKey);
+                fetchNewQuote(tKey);
+              }}
+              className={`px-3 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
+                activeTheme === tKey
+                  ? "bg-teal-500/20 border-teal-400/45 text-teal-200"
+                  : "bg-white/5 border-white/10 text-gray-400 hover:text-white"
+              }`}
+            >
+              {FOCUS_THEME_LABELS[tKey]}
+            </button>
+          ))}
+        </div>
+      </div>
 
       {/* Mode Toggles */}
       <motion.div 
@@ -248,12 +396,20 @@ export default function InspirationPage() {
         className="flex flex-col sm:flex-row items-center justify-center gap-3 sm:gap-4 mt-8 sm:mt-10 w-full px-4 sm:px-0"
       >
         <button 
-          onClick={fetchNewQuote}
-          disabled={isLoading}
+          onClick={() => fetchNewQuote()}
+          disabled={isLoading || isAiTailoring}
           className="flex items-center justify-center w-full sm:w-auto gap-2 px-6 py-3.5 sm:py-3 rounded-full bg-white/10 hover:bg-white/20 text-white font-medium transition-colors border border-white/5 disabled:opacity-50"
         >
           {isLoading ? <Loader2 size={18} className="animate-spin" /> : <Sparkles size={18} />}
-          {isLoading ? "Generating..." : "Generate New"}
+          {isLoading ? "Matching..." : "New Quote"}
+        </button>
+        <button 
+          onClick={handleAiTailorQuote}
+          disabled={isAiTailoring || isLoading}
+          className="flex items-center justify-center w-full sm:w-auto gap-2 px-6 py-3.5 sm:py-3 rounded-full bg-violet-600/80 hover:bg-violet-500 text-white font-medium transition-colors border border-violet-400/40 disabled:opacity-50"
+        >
+          {isAiTailoring ? <Loader2 size={18} className="animate-spin" /> : <Brain size={18} />}
+          {isAiTailoring ? "Tailoring..." : "AI Tailor to Task"}
         </button>
         <button 
           onClick={handleDownload}

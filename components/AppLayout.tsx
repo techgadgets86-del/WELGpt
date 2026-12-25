@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useSyncExternalStore } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Sparkles, Brain, LayoutDashboard, Menu, X, CheckSquare, Leaf, Activity, BookOpen, Mail, BarChart3 , Utensils, Waves, Home, Compass, UserCircle, Apple, LogIn, LogOut, ShieldCheck, Monitor } from "lucide-react";
 import Link from "next/link";
@@ -17,6 +17,8 @@ import ReferralRewardModal from "./ReferralRewardModal";
 import AdvancedNotificationModal from "./AdvancedNotificationModal";
 import { usePushNotifications } from "@/lib/usePushNotifications";
 import { OfflineBanner } from "./OfflineBanner";
+
+const subscribeNoop = () => () => {};
 
 // 🌊 Smooth UI: Physical Spring Transitions
 const springTransition = {
@@ -35,6 +37,11 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { user, profile, loading, setShowGuestModal } = useAuth();
+  const isInterviewHost = useSyncExternalStore(
+    subscribeNoop,
+    () => typeof window !== "undefined" && window.location.hostname.toLowerCase().startsWith("interviews."),
+    () => false
+  );
 
   // Enforce Sign-In Popup if Guest for > 1 Day
   useEffect(() => {
@@ -92,6 +99,14 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   if (pathname === "/login") {
     return <main className="h-full bg-[#050510] text-white">{children}</main>;
+  }
+
+  if (pathname.startsWith("/interview") || isInterviewHost) {
+    return (
+      <main className="h-full overflow-y-auto bg-[#070714] text-white">
+        {children}
+      </main>
+    );
   }
 
   if (pathname === "/quiz") {
