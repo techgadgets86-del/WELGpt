@@ -10,14 +10,55 @@ import {
 import {
   syncAllRoutineExercises,
   syncRoutineCompletionToWelBuddy,
+  resetRoutineSyncedTasksCompletion,
 } from "./welbuddyTaskSync";
 
 export const ACTIVE_PLAN_KEY = "welgpt_active_plan";
 export const ACTIVE_GOALS_KEY = "welgpt_active_goals";
 export const ACTIVE_COACH_MSG_KEY = "welgpt_active_coach_msg";
 export const PLAN_UPDATED_EVENT = "welgpt_plan_updated";
+export const DAILY_ROLLOVER_EVENT = "welgpt_daily_rollover";
 export const WELBUDDY_SCHEDULE_KEY = "welbuddy_routine_schedule";
 export const WELBUDDY_ROUTINE_EVENT = "welbuddy_routine_updated";
+
+/**
+ * Returns YYYY-MM-DD in the user's LOCAL calendar timezone (never UTC).
+ */
+export function getLocalDateString(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+/**
+ * Creates a fresh copy of a DailyPlanData stamped for today with all task checkmarks reset.
+ */
+export function resetPlanForNewDay(
+  plan: DailyPlanData,
+  today: string = getLocalDateString()
+): { plan: DailyPlanData; completedYesterday: number; totalYesterday: number } {
+  let completedYesterday = 0;
+  let totalYesterday = 0;
+  const resetList = (list: unknown): RoutineTask[] =>
+    (Array.isArray(list) ? list : []).map((t) => {
+      const task = t as RoutineTask;
+      totalYesterday++;
+      if (task.completed) completedYesterday++;
+      return { ...task, completed: false };
+    });
+
+  return {
+    plan: {
+      date: today,
+      morning: resetList(plan.morning),
+      afternoon: resetList(plan.afternoon),
+      evening: resetList(plan.evening),
+    },
+    completedYesterday,
+    totalYesterday,
+  };
+}
 
 export type PlanPeriod = "morning" | "afternoon" | "evening";
 
@@ -384,7 +425,7 @@ export function saveUnifiedPlan(
   if (typeof window === "undefined" || !plan) return;
 
   const normalizedPlan: DailyPlanData = {
-    date: plan.date || new Date().toISOString().split("T")[0],
+    date: plan.date || getLocalDateString(),
     morning: Array.isArray(plan.morning) ? plan.morning : [],
     afternoon: Array.isArray(plan.afternoon) ? plan.afternoon : [],
     evening: Array.isArray(plan.evening) ? plan.evening : [],
@@ -608,17 +649,32 @@ export function useUnifiedPlan(): UnifiedPlanSnapshot & {
   const { user, profile, updateUserData } = useAuth();
   const [localVersion, setLocalVersion] = useState(0);
   const [hydrated, setHydrated] = useState(false);
+  const [dayKey, setDayKey] = useState(() => (typeof window !== "undefined" ? getLocalDateString() : ""));
 
   useEffect(() => {
-    queueMicrotask(() => setHydrated(true));
+    queueMicrotask(() => {
+      setHydrated(true);
+      setDayKey(getLocalDateString());
+    });
     const bump = () => setLocalVersion((v) => v + 1);
+    const checkDay = () => {
+      const current = getLocalDateString();
+      setDayKey((prev) => (prev !== current ? current : prev));
+    };
+    const onVis = () => {
+      if (document.visibilityState === "visible") checkDay();
+    };
     window.addEventListener(PLAN_UPDATED_EVENT, bump);
     window.addEventListener(WELBUDDY_ROUTINE_EVENT, bump);
     window.addEventListener("storage", bump);
+    window.addEventListener("focus", checkDay);
+    document.addEventListener("visibilitychange", onVis);
     return () => {
       window.removeEventListener(PLAN_UPDATED_EVENT, bump);
       window.removeEventListener(WELBUDDY_ROUTINE_EVENT, bump);
       window.removeEventListener("storage", bump);
+      window.removeEventListener("focus", checkDay);
+      document.removeEventListener("visibilitychange", onVis);
     };
   }, []);
 
@@ -724,6 +780,51 @@ export function useUnifiedPlan(): UnifiedPlanSnapshot & {
     },
     [user, updateUserData]
   );
+
+  // Automatic local-date daily rollover across EVERY page (Home, Routine, WelBuddy, Sensei, Meditation)
+  // Works for signed-in Firestore users AND guest/quiz/localStorage users!
+  useEffect(() => {
+    if (!hydrated || !snapshot.plan || !dayKey) return;
+    if (snapshot.plan.date === dayKey) return;
+
+    const { plan: refreshed, completedYesterday, totalYesterday } = resetPlanForNewDay(
+      snapshot.plan,
+      dayKey
+    );
+    const prevDate = snapshot.plan.date;
+    const rolloverNote =
+      completedYesterday > 0
+        ? `New day ready (${completedYesterday}/${totalYesterday} completed yesterday) — your routine has been refreshed for today!`
+        : `New day ready — your routine has been refreshed for today!`;
+
+    saveUnifiedPlan(refreshed, {
+      goals: snapshot.goals,
+      coachMessage: rolloverNote,
+      syncToWelBuddy: true,
+    });
+    resetRoutineSyncedTasksCompletion();
+
+    if (user && snapshot.source === "profile") {
+      updateUserData({
+        dailyPlan: refreshed,
+        coachMessage: rolloverNote,
+      }).catch(() => {});
+    }
+
+    try {
+      window.dispatchEvent(
+        new CustomEvent(DAILY_ROLLOVER_EVENT, {
+          detail: {
+            previousDate: prevDate,
+            today: dayKey,
+            completedYesterday,
+            totalYesterday,
+            message: rolloverNote,
+          },
+        })
+      );
+    } catch {}
+  }, [hydrated, dayKey, snapshot.plan, snapshot.goals, snapshot.source, user, updateUserData]);
 
   return { ...snapshot, toggleTask, applyPlan, hydrated };
 }

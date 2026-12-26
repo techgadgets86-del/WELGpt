@@ -22,7 +22,10 @@ import {
   saveUnifiedPlan,
   toggleUnifiedTaskCompletion,
   readLocalUnifiedPlan,
+  getLocalDateString,
+  resetPlanForNewDay,
 } from "@/lib/unifiedPlanSync";
+import { resetRoutineSyncedTasksCompletion } from "@/lib/welbuddyTaskSync";
 
 const subscribeNoop = () => () => {};
 function getGreetingSnapshot(): string {
@@ -154,15 +157,49 @@ export default function Home() {
 
   const [isAdjustingPlan, setIsAdjustingPlan] = useState(false);
 
-  // Check for daily rollover: propose AI adaptation without silently overwriting the user's routine
+  // Check for daily rollover: IMMEDIATELY reset checkmarks for the new local day (even for guests/local plans),
+  // then fetch an optional AI adaptation suggestion without blocking or losing any tasks.
   useEffect(() => {
-    if (!profile?.dailyPlan || !user || isAdjustingPlan) return;
-    const todayDate = new Date().toISOString().split('T')[0];
-    if (profile.dailyPlan.date === todayDate || rolloverCheckedDateRef.current === todayDate) {
+    const local = readLocalUnifiedPlan();
+    const candidatePlan = profile?.dailyPlan?.date ? profile.dailyPlan : local.plan;
+    if (!candidatePlan || isAdjustingPlan) return;
+
+    const todayDate = getLocalDateString();
+    if (candidatePlan.date === todayDate || rolloverCheckedDateRef.current === todayDate) {
       return;
     }
 
     rolloverCheckedDateRef.current = todayDate;
+    const prevSnapshot = candidatePlan;
+
+    // 1. Immediately refresh checkmarks for today across Home, Routine, WelBuddy Scheduler & WelBuddy Tasks
+    const { plan: refreshedPlan, completedYesterday, totalYesterday } = resetPlanForNewDay(
+      prevSnapshot,
+      todayDate
+    );
+    const rolloverMsg =
+      completedYesterday > 0
+        ? `New day ready (${completedYesterday}/${totalYesterday} completed yesterday) — your routine is refreshed for today.`
+        : `New day ready — your routine is refreshed for today.`;
+
+    saveUnifiedPlan(refreshedPlan, {
+      goals: profile?.goals || local.goals || [],
+      coachMessage: rolloverMsg,
+      syncToWelBuddy: true,
+    });
+    resetRoutineSyncedTasksCompletion();
+
+    if (quizResult) {
+      setQuizResult((prev) => (prev ? { ...prev, dailyPlan: refreshedPlan, coachMessage: rolloverMsg } : prev));
+    }
+    if (user && profile?.dailyPlan?.date) {
+      updateUserData({
+        dailyPlan: refreshedPlan,
+        coachMessage: rolloverMsg,
+      }).catch(() => {});
+    }
+
+    // 2. Request optional AI adaptation (server now has deterministic HTTP 200 fallback)
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setIsAdjustingPlan(true);
 
@@ -171,13 +208,14 @@ export default function Home() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'adjust_daily',
-        goals: profile.goals || [],
-        previousPlan: profile.dailyPlan,
+        goals: profile?.goals || local.goals || [],
+        previousPlan: prevSnapshot,
+        localDate: todayDate,
       }),
     })
-      .then((res) => res.json())
+      .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (data?.plan) {
+        if (data?.plan && data.source === 'ai') {
           setSuggestedPlan({
             date: todayDate,
             morning: Array.isArray(data.plan.morning) ? data.plan.morning : [],
@@ -190,11 +228,11 @@ export default function Home() {
         }
       })
       .catch((err) => {
-        console.error('[WelBuddy Rollover] Suggestion deferred:', err);
+        console.warn('[WelBuddy Rollover] AI suggestion deferred:', err);
       })
       .finally(() => setIsAdjustingPlan(false));
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profile?.dailyPlan, user]);
+  }, [profile?.dailyPlan, user, quizResult]);
 
   const handleApplySuggestedPlan = async () => {
     if (!suggestedPlan) return;
@@ -217,7 +255,7 @@ export default function Home() {
 
   const handleKeepCurrentPlan = async () => {
     if (profile?.dailyPlan) {
-      const todayDate = new Date().toISOString().split('T')[0];
+      const todayDate = getLocalDateString();
       const resetPlan = {
         date: todayDate,
         morning: (Array.isArray(profile.dailyPlan.morning) ? profile.dailyPlan.morning : []).map((t) => ({
@@ -288,7 +326,7 @@ export default function Home() {
       const data = await res.json();
       
       if (data.plan) {
-        data.plan.date = new Date().toISOString().split('T')[0];
+        data.plan.date = getLocalDateString();
         
         // Deduct token
         if (profile && !profile.isPremium) {
@@ -323,7 +361,7 @@ export default function Home() {
 
   const handleSavePlan = () => {
     if (generatedPlanPreview) {
-      const newPlan = { ...generatedPlanPreview.plan, date: new Date().toISOString().split("T")[0] };
+      const newPlan = { ...generatedPlanPreview.plan, date: getLocalDateString() };
       saveUnifiedPlan(newPlan, {
         goals: selectedGoals,
         coachMessage: generatedPlanPreview.coachMessage,

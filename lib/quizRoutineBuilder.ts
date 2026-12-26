@@ -59,9 +59,17 @@ export function parseQuizParamsFromSearch(search: string): QuizPayload | null {
 /**
  * Deterministically generate a tailored 3-block daily routine from the user's quiz scores.
  */
+function getLocalTodayStr(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
 export function buildRoutineFromQuiz(payload: QuizPayload): QuizRoutineResult {
   const { age, frag, reclaim, q, goalIdx } = payload;
-  const today = new Date().toISOString().split("T")[0];
+  const today = getLocalTodayStr();
 
   const q1Screen = q[0] ?? 2;
   const q2Morning = q[1] ?? 2;

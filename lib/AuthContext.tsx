@@ -9,6 +9,14 @@ function sanitizeForFirestore<T>(obj: T): T {
   return JSON.parse(JSON.stringify(obj)) as T;
 }
 
+function getLocalDateStr(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export interface RoutineTask {
   id: string;
   time: string;
@@ -113,7 +121,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
             if (docSnap.exists()) {
               const data = docSnap.data();
               const lastActive = data.lastActiveDate || "";
-              const today = new Date().toISOString().split('T')[0];
+              const today = getLocalDateStr();
               
               // Check streak logic (simple version)
               let currentStreak = data.streak || 0;
@@ -176,7 +184,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
               }
             } else {
               // Initialize profile
-              const initData = { isPremium: false, aiChatTokens: 5, aiPlanTokens: 3, tokenResetDate: new Date().toISOString().split('T')[0], xp: 0, streak: 0, lastActiveDate: "", goals: [], preferences: { dietary: "none", fitnessLevel: "beginner", focusAreas: [] }, recentActivity: [], dailyPlan: null };
+              const initData = { isPremium: false, aiChatTokens: 5, aiPlanTokens: 3, tokenResetDate: getLocalDateStr(), xp: 0, streak: 0, lastActiveDate: "", goals: [], preferences: { dietary: "none", fitnessLevel: "beginner", focusAreas: [] }, recentActivity: [], dailyPlan: null };
               let fullBackup: Record<string, unknown> = {};
               try {
                 const fullBackupStr = localStorage.getItem(backupKey);
@@ -190,7 +198,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
                 isPremium: mergedInit.isPremium || false,
                 aiChatTokens: mergedInit.aiChatTokens ?? 5,
                 aiPlanTokens: mergedInit.aiPlanTokens ?? 3,
-                tokenResetDate: mergedInit.tokenResetDate || new Date().toISOString().split('T')[0],
+                tokenResetDate: mergedInit.tokenResetDate || getLocalDateStr(),
                 xp: mergedInit.xp || 0, 
                 level: mergedInit.level || 1, 
                 streak: mergedInit.streak || 0, 
@@ -239,7 +247,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     const activeProfile = profileRefLatest.current;
     if (!activeUser || !activeProfile) return;
 
-    const today = new Date().toISOString().split('T')[0];
+    const today = getLocalDateStr();
     const userRef = doc(db, 'users', activeUser.uid);
 
     let newStreak = activeProfile.streak;

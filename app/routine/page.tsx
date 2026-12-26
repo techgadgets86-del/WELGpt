@@ -11,7 +11,7 @@ import { useEffect } from "react";
 import { AnimatePresence } from "framer-motion";
 import RoutineTracker, { INITIAL_MORNING_TASKS, INITIAL_AFTERNOON_TASKS, INITIAL_EVENING_TASKS, Task } from "@/components/RoutineTracker";
 import { syncAllRoutineExercises } from "@/lib/welbuddyTaskSync";
-import { useUnifiedPlan } from "@/lib/unifiedPlanSync";
+import { useUnifiedPlan, getLocalDateString, DAILY_ROLLOVER_EVENT } from "@/lib/unifiedPlanSync";
 import Link from "next/link";
 interface SavedRoutine { id: string; title: string; tasks: Task[]; createdAt?: string; }
 
@@ -23,9 +23,19 @@ export default function RoutinePage() {
   const [afternoon, setAfternoon] = useState<Task[]>(INITIAL_AFTERNOON_TASKS);
   const [evening, setEvening] = useState<Task[]>(INITIAL_EVENING_TASKS);
   const [isOptimizing, setIsOptimizing] = useState(false);
+  const [rolloverBanner, setRolloverBanner] = useState<string | null>(null);
   const [custom, setCustom] = useState<Task[]>([]);
   const [showCustomModal, setShowCustomModal] = useState(false);
   const [customPrompt, setCustomPrompt] = useState("");
+
+  useEffect(() => {
+    const onRollover = (e: Event) => {
+      const detail = (e as CustomEvent<{ message?: string }>).detail;
+      setRolloverBanner(detail?.message || "New day started — your daily routine has been refreshed!");
+    };
+    window.addEventListener(DAILY_ROLLOVER_EVENT, onRollover);
+    return () => window.removeEventListener(DAILY_ROLLOVER_EVENT, onRollover);
+  }, []);
 
   // Sync Daily Routine with the active unified plan (Firestore profile, Quiz result, or local plan)
   useEffect(() => {
@@ -132,7 +142,7 @@ export default function RoutinePage() {
         setEvening(data.evening);
         // Save into unified plan store so Home, WelBuddy, Sensei, Meditation & Quotes stay synced!
         await applyPlan({
-          date: new Date().toISOString().split("T")[0],
+          date: getLocalDateString(),
           morning: data.morning,
           afternoon: nextAfternoon,
           evening: data.evening,
@@ -223,6 +233,22 @@ export default function RoutinePage() {
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.4 }}
       >
+        {rolloverBanner && (
+          <div className="mb-4 p-3.5 rounded-2xl bg-teal-500/15 border border-teal-400/35 flex items-center justify-between gap-3 text-xs sm:text-sm text-teal-100">
+            <span className="flex items-center gap-2 font-medium">
+              <Sparkles size={15} className="text-teal-300 shrink-0" />
+              {rolloverBanner}
+            </span>
+            <button
+              type="button"
+              onClick={() => setRolloverBanner(null)}
+              className="text-teal-300/80 hover:text-white transition-colors"
+              aria-label="Dismiss"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        )}
         <RoutineTracker
           morningTasks={morning}
           afternoonTasks={afternoon}

@@ -267,3 +267,27 @@ export function syncRoutineCompletionToWelBuddy(sourceId: string, completed: boo
     saveWelBuddyTasks(updated);
   }
 }
+
+/**
+ * Resets completion flags on routine-synced WelBuddy tasks when rolling over to a new local day.
+ * Leaves the user's custom business/personal tasks untouched.
+ */
+export function resetRoutineSyncedTasksCompletion(): number {
+  if (typeof window === "undefined") return 0;
+  const current = getSavedWelBuddyTasks();
+  let resetCount = 0;
+
+  const updated = current.map((t) => {
+    if (t.fromRoutine && t.completed) {
+      resetCount++;
+      const subUpdated = t.subTasks?.map((s) => ({ ...s, completed: false })) || t.subTasks;
+      return { ...t, completed: false, subTasks: subUpdated };
+    }
+    return t;
+  });
+
+  if (resetCount > 0) {
+    saveWelBuddyTasks(updated);
+  }
+  return resetCount;
+}

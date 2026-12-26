@@ -3,24 +3,32 @@ import { GoogleGenerativeAI } from '@google/generative-ai';
 export async function generateWithFallbacks(prompt: string): Promise<string> {
   const errors: unknown[] = [];
 
-  // 1. Primary: Google Gemini
-  try {
-    const apiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
-    if (apiKey) {
-      const genAI = new GoogleGenerativeAI(apiKey);
-      const model = genAI.getGenerativeModel({
-        model: 'gemini-3.8-flash',
-        generationConfig: { responseMimeType: "application/json" }
-      });
-      const result = await model.generateContent(prompt);
-      const text = result.response.text();
-      return text.replace(/```json/g, "").replace(/```/g, "").trim();
-    } else {
-      errors.push(new Error("GOOGLE_GENERATIVE_AI_API_KEY not set"));
+  // 1. Primary: Google Gemini (try multiple models so a single-model 503 spike never breaks rollover)
+  const apiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+  if (apiKey) {
+    const genAI = new GoogleGenerativeAI(apiKey);
+    const geminiModels = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-3.8-flash'];
+    for (const modelName of geminiModels) {
+      try {
+        const model = genAI.getGenerativeModel({
+          model: modelName,
+          generationConfig: { responseMimeType: "application/json" }
+        });
+        const result = await Promise.race([
+          model.generateContent(prompt),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error(`${modelName} timed out after 5500ms`)), 5500)
+          ),
+        ]);
+        const text = result.response.text();
+        return text.replace(/```json/g, "").replace(/```/g, "").trim();
+      } catch (e) {
+        console.warn(`[AI Fallback] Google Gemini (${modelName}) failed:`, e);
+        errors.push(e);
+      }
     }
-  } catch (e) {
-    console.warn("[AI Fallback] Google Gemini failed:", e);
-    errors.push(e);
+  } else {
+    errors.push(new Error("GOOGLE_GENERATIVE_AI_API_KEY not set"));
   }
 
   // 2. Backup 1: OpenRouter (OpenAI Compatible)
