@@ -1,10 +1,31 @@
 import { generateWithFallbacks } from '@/lib/aiFallbackEngine';
+import {
+  enforceAllowedOrigin,
+  enforceRateLimit,
+  readJsonBodyWithLimit,
+  truncateString,
+} from '@/lib/apiSecurity';
 
 export const maxDuration = 30;
 
 export async function POST(req: Request) {
+  const originError = enforceAllowedOrigin(req);
+  if (originError) return originError;
+
+  const rateError = enforceRateLimit(req, 'ai_custom_exercise', 15, 60 * 1000);
+  if (rateError) return rateError;
+
+  const parsedBody = await readJsonBodyWithLimit<{ prompt?: unknown }>(req, 8 * 1024);
+  if (!parsedBody.ok) return parsedBody.response;
+
   try {
-    const { prompt } = await req.json();
+    const prompt = truncateString(parsedBody.data.prompt, 600);
+    if (!prompt) {
+      return new Response(JSON.stringify({ error: 'Prompt is required' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
 
     const sysPrompt = `
       You are a hyper-accurate elite biomechanics and kinesiologist AI. The user wants to train a specific physiological target or movement pattern: "${prompt}".

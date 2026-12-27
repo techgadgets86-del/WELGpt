@@ -39,7 +39,13 @@ function getSafeRedirectTarget(): string {
   if (typeof window === "undefined") return "/";
   const params = new URLSearchParams(window.location.search);
   const redirect = params.get("redirect");
-  if (redirect && redirect.startsWith("/") && !redirect.startsWith("//")) {
+  if (
+    redirect &&
+    redirect.startsWith("/") &&
+    !redirect.startsWith("//") &&
+    !redirect.includes("\\") &&
+    !/[\r\n\t\u0000-\u001f\u007f]/.test(redirect)
+  ) {
     return redirect;
   }
   return "/";

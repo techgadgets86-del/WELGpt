@@ -1,11 +1,34 @@
 import { generateWithFallbacks } from '@/lib/aiFallbackEngine';
+import {
+  enforceAllowedOrigin,
+  enforceRateLimit,
+  readJsonBodyWithLimit,
+  truncateString,
+} from '@/lib/apiSecurity';
 
 export const maxDuration = 20;
 
 export async function POST(req: Request) {
+  const originError = enforceAllowedOrigin(req);
+  if (originError) return originError;
+
+  const rateError = enforceRateLimit(req, 'ai_sensei_optimize', 15, 60 * 1000);
+  if (rateError) return rateError;
+
+  const parsedBody = await readJsonBodyWithLimit<{
+    age?: unknown;
+    weight?: unknown;
+    height?: unknown;
+    goal?: unknown;
+  }>(req, 8 * 1024);
+  if (!parsedBody.ok) return parsedBody.response;
+
   try {
-    const body = await req.json();
-    const { age, weight, height, goal } = body;
+    const body = parsedBody.data;
+    const age = truncateString(String(body.age ?? ''), 16) || 'unspecified';
+    const weight = truncateString(String(body.weight ?? ''), 24) || 'unspecified';
+    const height = truncateString(String(body.height ?? ''), 24) || 'unspecified';
+    const goal = truncateString(body.goal, 200) || 'general strength and mobility';
 
     const prompt = `You are an elite AI personal trainer.
 Given the user's profile: Age ${age}, Weight ${weight}, Height ${height}, Goal: ${goal}.

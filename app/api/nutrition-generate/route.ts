@@ -1,13 +1,29 @@
 import { getFallbackDiets } from '@/lib/nutritionFallbackDb';
 import { generateWithFallbacks } from '@/lib/aiFallbackEngine';
+import {
+  enforceAllowedOrigin,
+  enforceRateLimit,
+  readJsonBodyWithLimit,
+  truncateString,
+} from '@/lib/apiSecurity';
 
 export const maxDuration = 30;
 
 export async function POST(req: Request) {
+  const originError = enforceAllowedOrigin(req);
+  if (originError) return originError;
+
+  const rateError = enforceRateLimit(req, 'ai_nutrition', 15, 60 * 1000);
+  if (rateError) return rateError;
+
+  const parsedBody = await readJsonBodyWithLimit<{ prompt?: unknown }>(req, 8 * 1024, {
+    allowEmpty: true,
+  });
+  if (!parsedBody.ok) return parsedBody.response;
+
   let prompt = "";
   try {
-    const body = await req.json();
-    prompt = body.prompt || "";
+    prompt = truncateString(parsedBody.data.prompt, 600);
 
     const sysPrompt = `
       You are an elite nutritionist AI. The user wants a list of exactly 4 hyper-specific food items or meals designed for: ${prompt}.

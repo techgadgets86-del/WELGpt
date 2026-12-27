@@ -1,4 +1,10 @@
 import { generateWithFallbacks } from '@/lib/aiFallbackEngine';
+import {
+  enforceAllowedOrigin,
+  enforceRateLimit,
+  readJsonBodyWithLimit,
+  truncateString,
+} from '@/lib/apiSecurity';
 
 export const maxDuration = 30;
 
@@ -149,22 +155,40 @@ function buildDeterministicNewFallback(goals: string[], localDate: string) {
 }
 
 export async function POST(req: Request) {
+  const originError = enforceAllowedOrigin(req);
+  if (originError) return originError;
+
+  const rateError = enforceRateLimit(req, 'ai_plan_generate', 15, 60 * 1000);
+  if (rateError) return rateError;
+
+  const parsedBody = await readJsonBodyWithLimit<Record<string, unknown>>(req, 32 * 1024, {
+    allowEmpty: true,
+  });
+  if (!parsedBody.ok) return parsedBody.response;
+
   let action = 'adjust_daily';
   let goals: string[] = [];
   let previousPlan: PlanShape | undefined;
   let localDate = new Date().toISOString().split('T')[0];
 
   try {
-    const body = await req.json();
-    action = body.action || 'adjust_daily';
-    goals = Array.isArray(body.goals) ? body.goals : [];
-    previousPlan = body.previousPlan;
+    const body = parsedBody.data;
+    action = body.action === 'create_new' ? 'create_new' : 'adjust_daily';
+    goals = Array.isArray(body.goals)
+      ? body.goals.slice(0, 10).map((g) => truncateString(g, 60)).filter(Boolean)
+      : [];
+    previousPlan = body.previousPlan && typeof body.previousPlan === 'object'
+      ? (body.previousPlan as PlanShape)
+      : undefined;
     if (typeof body.localDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.localDate)) {
       localDate = body.localDate;
     }
 
-    const feeling = body.feeling;
-    const dayType = body.dayType;
+    const feeling = truncateString(body.feeling, 60);
+    const dayType = truncateString(body.dayType, 60);
+    const obstacle = truncateString(body.obstacle, 80) || 'Time';
+    const timeCommitment = truncateString(body.timeCommitment, 40) || '15-30 mins';
+    const fitnessLevel = truncateString(body.fitnessLevel, 40) || 'Beginner';
     const postureInjection = goals.includes('Posture')
       ? "\nCRITICAL PROTOCOL: Because the user selected 'Posture', include spinal decompression & posture mobility exercises (like dead hangs, cobra stretch, or pelvic shifts)."
       : '';
@@ -175,10 +199,10 @@ export async function POST(req: Request) {
 User Context:
 Goals: ${goals.join(', ')}
 Current Feeling: ${feeling || 'Okay'}
-Biggest Obstacle: ${body.obstacle || 'Time'}
-Time Commitment: ${body.timeCommitment || '15-30 mins'}
+Biggest Obstacle: ${obstacle}
+Time Commitment: ${timeCommitment}
 Day Type: ${dayType || 'Flexible'}
-Fitness Level: ${body.fitnessLevel || 'Beginner'}
+Fitness Level: ${fitnessLevel}
 ${postureInjection}
 
 Respond ONLY with valid JSON (no markdown). Schema:

@@ -27,9 +27,19 @@ export default function PricingClient({ initialCountry }: PricingClientProps) {
   const { user } = useAuth();
   const router = useRouter();
 
+  const escapeHtml = (value: unknown): string =>
+    String(value ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+
   const handlePrintExpenseLetter = () => {
-    const printWindow = window.open("", "_blank");
+    const printWindow = window.open("", "_blank", "noopener,noreferrer");
     if (!printWindow) return;
+    printWindow.opener = null;
+    const safeLicensee = escapeHtml(user?.displayName || user?.email || "Corporate Team Member");
 
     printWindow.document.write(`
       <!DOCTYPE html>
@@ -80,7 +90,7 @@ export default function PricingClient({ initialCountry }: PricingClientProps) {
           </tr>
           <tr>
             <td class="meta-label">Employee / Licensee</td>
-            <td>${user?.displayName || user?.email || "Corporate Team Member"}</td>
+            <td>${safeLicensee}</td>
           </tr>
           <tr>
             <td class="meta-label">Date Generated</td>

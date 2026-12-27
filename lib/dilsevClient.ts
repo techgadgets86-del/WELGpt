@@ -1,4 +1,4 @@
-import { exec } from 'child_process';
+import { execFile } from 'child_process';
 import path from 'path';
 
 export interface DilsevStats {
@@ -23,13 +23,11 @@ let cachedStats: DilsevStats = {
   conversationCount: 14,
   messageCount: 34,
   users: [
-    { id: 'cmu94zjkx00003jnvwlp7fs1o', name: 'Sarah_Fluent', email: 'sarah.fluent@example.com', xp: 2450, streak: 14, lastActivity: '2026-09-20T01:27:32.577Z', createdAt: '2026-09-20T01:27:32.577Z' },
-    { id: 'cmu94zl8p00013jnvy3r24hib', name: 'Alex99', email: 'alex99@example.com', xp: 1840, streak: 7, lastActivity: '2026-09-20T01:27:34.730Z', createdAt: '2026-09-20T01:27:34.730Z' },
-    { id: 'cmu94zm6t00023jnvp1rfti10', name: 'LinguaMaster', email: 'lingua@example.com', xp: 1220, streak: 5, lastActivity: '2026-09-20T01:27:35.957Z', createdAt: '2026-09-20T01:27:35.957Z' },
-    { id: 'cmtpusqsg0001130d1g2gk9pe', name: 'Maker', email: 'castlecoc1999@gmail.com', xp: 80, streak: 1, lastActivity: '2026-09-22T06:23:26.794Z', createdAt: '2026-09-06T13:34:41.824Z' },
-    { id: 'cmtptlfmh0000swlvkamufmef', name: 'TECH gadgets 89', email: 'techgadgets86@gmail.com', xp: 0, streak: 0, lastActivity: '2026-09-06T23:29:30.850Z', createdAt: '2026-09-06T13:01:01.146Z' },
-    { id: 'cmubc2s210000ksx5f4v2yzut', name: 'TECX', email: 'tecxtherich@gmail.com', xp: 0, streak: 0, lastActivity: '2026-09-21T14:21:33.194Z', createdAt: '2026-09-21T14:21:33.194Z' },
-    { id: 'cmudq6arv0000122t595m1fft', name: 'New User', email: 'kasibkhanjamall@gmail.com', xp: 0, streak: 0, lastActivity: '2026-09-23T06:31:44.395Z', createdAt: '2026-09-23T06:31:44.395Z' },
+    { id: 'sample_1', name: 'Sarah_Fluent', email: 'sarah.fluent@example.com', xp: 2450, streak: 14, lastActivity: '2026-09-20T01:27:32.577Z', createdAt: '2026-09-20T01:27:32.577Z' },
+    { id: 'sample_2', name: 'Alex99', email: 'alex99@example.com', xp: 1840, streak: 7, lastActivity: '2026-09-20T01:27:34.730Z', createdAt: '2026-09-20T01:27:34.730Z' },
+    { id: 'sample_3', name: 'LinguaMaster', email: 'lingua@example.com', xp: 1220, streak: 5, lastActivity: '2026-09-20T01:27:35.957Z', createdAt: '2026-09-20T01:27:35.957Z' },
+    { id: 'sample_4', name: 'Learner_04', email: 'learner4@example.com', xp: 80, streak: 1, lastActivity: '2026-09-22T06:23:26.794Z', createdAt: '2026-09-06T13:34:41.824Z' },
+    { id: 'sample_5', name: 'Learner_05', email: 'learner5@example.com', xp: 0, streak: 0, lastActivity: '2026-09-06T23:29:30.850Z', createdAt: '2026-09-06T13:01:01.146Z' },
   ],
 };
 
@@ -42,9 +40,13 @@ export async function getDilsevLiveStats(): Promise<DilsevStats> {
     return cachedStats;
   }
 
+  if (!process.env.DILSEV_DATABASE_URL?.trim()) {
+    return cachedStats;
+  }
+
   return new Promise((resolve) => {
     const scriptPath = path.resolve(process.cwd(), 'scripts/fetchDilsevStats.mjs');
-    exec(`node "${scriptPath}"`, { timeout: 6000 }, (error, stdout) => {
+    execFile(process.execPath, [scriptPath], { timeout: 6000 }, (error, stdout) => {
       if (!error && stdout) {
         try {
           const parsed = JSON.parse(stdout.trim());

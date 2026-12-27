@@ -348,15 +348,27 @@ export default function AppQuizPage() {
     }
   };
 
+  const escapeHtml = (value: unknown): string =>
+    String(value ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+
   const handlePrintBlueprint = () => {
-    const printWindow = window.open("", "_blank");
+    const printWindow = window.open("", "_blank", "noopener,noreferrer");
     if (!printWindow) return;
+    printWindow.opener = null;
+    const safeAuditId = escapeHtml(auditId);
+    const renderRow = (item: { time: string; title: string; desc: string }) =>
+      `<div class="time-row"><div class="time-lbl">${escapeHtml(item.time)}</div><div><strong>${escapeHtml(item.title)}:</strong> ${escapeHtml(item.desc)}</div></div>`;
 
     printWindow.document.write(`
       <!DOCTYPE html>
       <html>
       <head>
-        <title>WelGPT 21-Day Neuro-Detox Blueprint - Patient Audit WG-${auditId}</title>
+        <title>WelGPT 21-Day Neuro-Detox Blueprint - Patient Audit WG-${safeAuditId}</title>
         <style>
           body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #fff; color: #111; line-height: 1.6; margin: 0; padding: 40px; }
           .header { border-bottom: 2px solid #000; padding-bottom: 20px; margin-bottom: 30px; display: flex; justify-content: space-between; align-items: flex-end; }
@@ -380,34 +392,34 @@ export default function AppQuizPage() {
           </div>
           <div style="text-align:right;">
             <span class="badge">DEFICIT DETECTED</span>
-            <p style="margin:4px 0 0; font-size: 12px; font-family: monospace;">AUDIT ID: WG-${auditId}</p>
+            <p style="margin:4px 0 0; font-size: 12px; font-family: monospace;">AUDIT ID: WG-${safeAuditId}</p>
           </div>
         </div>
         <div class="stat-grid">
           <div class="stat-box">
             <div class="stat-lbl">Cognitive Attention Age</div>
-            <div class="stat-val" style="color: #e11d48;">${attentionAge} Years</div>
+            <div class="stat-val" style="color: #e11d48;">${escapeHtml(attentionAge)} Years</div>
           </div>
           <div class="stat-box">
             <div class="stat-lbl">Dopamine Fragmentation</div>
-            <div class="stat-val" style="color: #d97706;">${dopamineFragmentationIndex}/100</div>
+            <div class="stat-val" style="color: #d97706;">${escapeHtml(dopamineFragmentationIndex)}/100</div>
           </div>
           <div class="stat-box">
             <div class="stat-lbl">Annual Hours Lost</div>
-            <div class="stat-val" style="color: #e11d48;">${annualHoursLost} hrs</div>
+            <div class="stat-val" style="color: #e11d48;">${escapeHtml(annualHoursLost)} hrs</div>
           </div>
           <div class="stat-box">
             <div class="stat-lbl">Projected Focus Gain</div>
-            <div class="stat-val" style="color: #059669;">+${dailyFocusReclaimHours} hrs/day</div>
+            <div class="stat-val" style="color: #059669;">+${escapeHtml(dailyFocusReclaimHours)} hrs/day</div>
           </div>
         </div>
         <h2>Your Personalized Daily Protocol</h2>
-        <div class="time-row"><div class="time-lbl">${builtRoutine.dailyPlan.morning[0].time}</div><div><strong>${builtRoutine.dailyPlan.morning[0].title}:</strong> ${builtRoutine.dailyPlan.morning[0].desc}</div></div>
-        <div class="time-row"><div class="time-lbl">${builtRoutine.dailyPlan.morning[1].time}</div><div><strong>${builtRoutine.dailyPlan.morning[1].title}:</strong> ${builtRoutine.dailyPlan.morning[1].desc}</div></div>
-        <div class="time-row"><div class="time-lbl">${builtRoutine.dailyPlan.afternoon[0].time}</div><div><strong>${builtRoutine.dailyPlan.afternoon[0].title}:</strong> ${builtRoutine.dailyPlan.afternoon[0].desc}</div></div>
-        <div class="time-row"><div class="time-lbl">${builtRoutine.dailyPlan.afternoon[1].time}</div><div><strong>${builtRoutine.dailyPlan.afternoon[1].title}:</strong> ${builtRoutine.dailyPlan.afternoon[1].desc}</div></div>
-        <div class="time-row"><div class="time-lbl">${builtRoutine.dailyPlan.evening[0].time}</div><div><strong>${builtRoutine.dailyPlan.evening[0].title}:</strong> ${builtRoutine.dailyPlan.evening[0].desc}</div></div>
-        <div class="time-row"><div class="time-lbl">${builtRoutine.dailyPlan.evening[1].time}</div><div><strong>${builtRoutine.dailyPlan.evening[1].title}:</strong> ${builtRoutine.dailyPlan.evening[1].desc}</div></div>
+        ${renderRow(builtRoutine.dailyPlan.morning[0])}
+        ${renderRow(builtRoutine.dailyPlan.morning[1])}
+        ${renderRow(builtRoutine.dailyPlan.afternoon[0])}
+        ${renderRow(builtRoutine.dailyPlan.afternoon[1])}
+        ${renderRow(builtRoutine.dailyPlan.evening[0])}
+        ${renderRow(builtRoutine.dailyPlan.evening[1])}
         <div class="footer">
           <p>© ${new Date().getFullYear()} WelGPT Applied Cognitive Ergonomics · Verified Clinical Protocol</p>
         </div>

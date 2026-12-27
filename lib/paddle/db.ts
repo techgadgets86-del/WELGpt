@@ -253,12 +253,19 @@ export async function findCustomerByUser(userId: string, email?: string): Promis
     }
   }
 
-  // Also check if user profile has paddleCustomerId
+  // Fallback lookup on user document ONLY if ownership matches on server-owned customers record
   const userDoc = await adminDb.collection(USERS_COLLECTION).doc(userId).get();
   if (userDoc.exists) {
     const custId = userDoc.data()?.paddleCustomerId;
-    if (custId) {
-      return getCustomer(custId);
+    if (custId && typeof custId === 'string') {
+      const custRecord = await getCustomer(custId);
+      if (
+        custRecord &&
+        (custRecord.user_id === userId ||
+          (email && custRecord.email?.toLowerCase() === email.toLowerCase()))
+      ) {
+        return custRecord;
+      }
     }
   }
 

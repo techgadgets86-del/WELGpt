@@ -1,4 +1,10 @@
 import { generateWithFallbacks } from '@/lib/aiFallbackEngine';
+import {
+  enforceAllowedOrigin,
+  enforceRateLimit,
+  readJsonBodyWithLimit,
+  truncateString,
+} from '@/lib/apiSecurity';
 
 export const maxDuration = 10;
 
@@ -35,19 +41,34 @@ const THEME_FALLBACKS: Record<string, { quote: string; author: string }> = {
 };
 
 export async function POST(req: Request) {
-  let body: QuoteRequestBody = {};
-  try {
-    body = (await req.json()) as QuoteRequestBody;
-  } catch {
-    // Allow empty POST body for backwards compatibility
-  }
+  const originError = enforceAllowedOrigin(req);
+  if (originError) return originError;
 
-  const theme = (body.focusTheme || "focus").toLowerCase();
-  const themeLabel = body.focusThemeLabel || "Deep Focus & Flow";
-  const goalsText = Array.isArray(body.goals) && body.goals.length > 0 ? body.goals.join(", ") : "focus and daily consistency";
-  const taskLine = body.nextTaskTitle ? `Their next pending task today is: "${body.nextTaskTitle}".` : "";
-  const quizLine = body.attentionAge
-    ? `Diagnostic context: Attention Age ${body.attentionAge}y, Fragmentation ${body.fragmentationScore ?? 50}/100.`
+  const rateError = enforceRateLimit(req, 'ai_quote', 30, 60 * 1000);
+  if (rateError) return rateError;
+
+  const parsedBody = await readJsonBodyWithLimit<QuoteRequestBody>(req, 8 * 1024, {
+    allowEmpty: true,
+  });
+  if (!parsedBody.ok) return parsedBody.response;
+
+  const body = parsedBody.data;
+  const theme = truncateString(body.focusTheme, 40).toLowerCase() || "focus";
+  const themeLabel = truncateString(body.focusThemeLabel, 80) || "Deep Focus & Flow";
+  const safeGoals = Array.isArray(body.goals)
+    ? body.goals.slice(0, 10).map((g) => truncateString(g, 60)).filter(Boolean)
+    : [];
+  const goalsText = safeGoals.length > 0 ? safeGoals.join(", ") : "focus and daily consistency";
+  const safeTaskTitle = truncateString(body.nextTaskTitle, 120);
+  const taskLine = safeTaskTitle ? `Their next pending task today is: "${safeTaskTitle}".` : "";
+  const safeAge = typeof body.attentionAge === 'number' && Number.isFinite(body.attentionAge)
+    ? Math.max(10, Math.min(120, Math.round(body.attentionAge)))
+    : undefined;
+  const safeFrag = typeof body.fragmentationScore === 'number' && Number.isFinite(body.fragmentationScore)
+    ? Math.max(0, Math.min(100, Math.round(body.fragmentationScore)))
+    : 50;
+  const quizLine = safeAge
+    ? `Diagnostic context: Attention Age ${safeAge}y, Fragmentation ${safeFrag}/100.`
     : "";
 
   try {

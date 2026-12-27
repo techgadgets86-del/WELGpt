@@ -1,37 +1,305 @@
 rules_version = '2';
 
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collection: users
+// Document ID: {userId} (matches Firebase Auth UID)
+// Access: Strictly owner-only read/write/delete; PII and billing fields protected.
+// Client-writable fields:
+//   - aiChatTokens: int (optional; create: 0..5; update: >= 0 and (<= 5 or <= previous value))
+//   - aiPlanTokens: int (optional; create: 0..3; update: >= 0 and (<= 3 or <= previous value))
+//   - tokenResetDate: string (optional, <= 40 chars, YYYY-MM-DD local date)
+//   - xp: int | float (optional, >= 0)
+//   - level: int | float (optional, >= 0)
+//   - streak: int | float (optional, >= 0)
+//   - lastActiveDate: string (optional, <= 40 chars)
+//   - goals: list (optional, <= 50 items)
+//   - preferences: map (optional, <= 30 keys; dietary, fitnessLevel, focusAreas, persona, etc.)
+//   - recentActivity: list (optional, <= 50 items)
+//   - dailyPlan: map | null (optional; keys: date, morning, afternoon, evening; each list <= 50 items)
+//   - coachMessage: string (optional, <= 5000 chars)
+//   - nutritionPlan: list (optional, <= 100 items)
+//   - fcmToken: string (optional, <= 4096 chars; set by lib/usePushNotifications.ts)
+//   - platform: string (optional, <= 50 chars; set by lib/usePushNotifications.ts)
+//   - tokenUpdatedAt: string (optional, <= 64 chars; set by lib/usePushNotifications.ts)
+// Server-only / protected fields (Admin SDK only; clients NEVER set on create or modify on update):
+//   - isPremium: bool (create: absent or false only; update: immutable to clients)
+//   - role: string (Admin SDK only)
+//   - isAdmin: bool (Admin SDK only)
+//   - email: string (Admin SDK only; prevents Paddle billing lookup hijacking via email matching)
+//   - updatedAt: string (Admin SDK only)
+//   - paddleCustomerId: string (Admin SDK only)
+//   - paddleSubscriptionId: string | null (Admin SDK only)
+//   - subscriptionStatus: string (Admin SDK only)
+//   - subscriptionPriceId: string | null (Admin SDK only)
+//   - subscriptionProductId: string | null (Admin SDK only)
+//   - subscriptionScheduledChange: string | null (Admin SDK only)
+//   - hasWebPush: bool (Admin SDK only)
+//   - webPushLastRegistered: string (Admin SDK only)
+//
+// Subcollection: users/{userId}/customRoutines
+// Document ID: {routineId} (auto-generated)
+// Fields:
+//   - title: string (optional, <= 500 chars)
+//   - tasks: list (optional, <= 100 items)
+//   - createdAt: string (optional, <= 64 chars)
+//
+// Subcollection: users/{userId}/detoxTracker
+// Document ID: {trackerId} (e.g., 'current')
+// Fields:
+//   - active: bool (optional)
+//   - type: string (optional, <= 100 chars)
+//   - startTime: string (optional, <= 64 chars)
+//   - targetDuration: int | float (optional, 0..604800 seconds)
+//
+// Subcollection: users/{userId}/customExercises
+// Document ID: {exerciseId} (auto-generated)
+// Fields:
+//   - title: string (optional, <= 200 chars)
+//   - color: string (optional, <= 40 chars)
+//   - description: string (optional, <= 2000 chars)
+//   - exercise: string (optional, <= 500 chars)
+//   - duration: int | float (optional, 0..86400 seconds)
+//   - createdAt: string (optional, <= 64 chars)
+//
+// Admin SDK-only collections (blocked by global default deny):
+//   - customers/{customerId}
+//   - subscriptions/{subscriptionId}
+//   - web_push_subscriptions/{endpointHash}
+//   - users/{userId}/push_subscriptions/{endpointHash}
+//
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
-    
-    // Core function to check ownership
-    function isOwner(userId) {
-      return request.auth != null && request.auth.uid == userId;
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
     }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isNumber(val) {
+      return val is int || val is float;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) ||
+        (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalNonNegativeNumber(data, field, maxVal) {
+      return !(field in data) ||
+        (isNumber(data[field]) && data[field] >= 0 && data[field] <= maxVal);
+    }
+
+    function isValidOptionalList(data, field, maxSize) {
+      return !(field in data) ||
+        (data[field] is list && data[field].size() <= maxSize);
+    }
+
+    function isValidOptionalMap(data, field, maxKeys) {
+      return !(field in data) ||
+        (data[field] is map && data[field].keys().size() <= maxKeys);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Fields managed exclusively by server/Admin SDK (webhooks, notifications, RBAC)
+    function protectedServerFields() {
+      return [
+        'role',
+        'isAdmin',
+        'email',
+        'updatedAt',
+        'paddleCustomerId',
+        'paddleSubscriptionId',
+        'subscriptionStatus',
+        'subscriptionPriceId',
+        'subscriptionProductId',
+        'subscriptionScheduledChange',
+        'hasWebPush',
+        'webPushLastRegistered'
+      ];
+    }
+
+    // Fields clients are permitted to create/update on their own /users/{userId} document
+    function clientWritableUserFields() {
+      return [
+        'aiChatTokens',
+        'aiPlanTokens',
+        'tokenResetDate',
+        'xp',
+        'level',
+        'streak',
+        'lastActiveDate',
+        'goals',
+        'preferences',
+        'recentActivity',
+        'dailyPlan',
+        'coachMessage',
+        'nutritionPlan',
+        'fcmToken',
+        'platform',
+        'tokenUpdatedAt'
+      ];
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidDailyPlan(plan) {
+      return plan == null || (
+        plan is map &&
+        plan.keys().hasOnly(['date', 'morning', 'afternoon', 'evening']) &&
+        isValidOptionalString(plan, 'date', 40) &&
+        isValidOptionalList(plan, 'morning', 50) &&
+        isValidOptionalList(plan, 'afternoon', 50) &&
+        isValidOptionalList(plan, 'evening', 50)
+      );
+    }
+
+    // Shared validator called on BOTH create and update for /users/{userId}
+    function isValidUserProfile(data) {
+      return (!('aiChatTokens' in data) || (data.aiChatTokens is int && data.aiChatTokens >= 0))
+        && (!('aiPlanTokens' in data) || (data.aiPlanTokens is int && data.aiPlanTokens >= 0))
+        && isValidOptionalString(data, 'tokenResetDate', 40)
+        && (!('xp' in data) || (isNumber(data.xp) && data.xp >= 0))
+        && (!('level' in data) || (isNumber(data.level) && data.level >= 0))
+        && (!('streak' in data) || (isNumber(data.streak) && data.streak >= 0))
+        && isValidOptionalString(data, 'lastActiveDate', 40)
+        && isValidOptionalList(data, 'goals', 50)
+        && isValidOptionalMap(data, 'preferences', 30)
+        && isValidOptionalList(data, 'recentActivity', 50)
+        && (!('dailyPlan' in data) || isValidDailyPlan(data.dailyPlan))
+        && isValidOptionalString(data, 'coachMessage', 5000)
+        && isValidOptionalList(data, 'nutritionPlan', 100)
+        && isValidOptionalString(data, 'fcmToken', 4096)
+        && isValidOptionalString(data, 'platform', 50)
+        && isValidOptionalString(data, 'tokenUpdatedAt', 64);
+    }
+
+    // Prevent clients from raising tokens above free-tier daily cap (or deleting to reset)
+    function isValidChatTokensUpdate() {
+      let affected = request.resource.data.diff(resource.data).affectedKeys();
+      return !affected.hasAny(['aiChatTokens']) || (
+        'aiChatTokens' in request.resource.data &&
+        request.resource.data.aiChatTokens is int &&
+        request.resource.data.aiChatTokens >= 0 &&
+        (
+          request.resource.data.aiChatTokens <= 5 ||
+          ('aiChatTokens' in resource.data &&
+            resource.data.aiChatTokens is int &&
+            request.resource.data.aiChatTokens <= resource.data.aiChatTokens)
+        )
+      );
+    }
+
+    function isValidPlanTokensUpdate() {
+      let affected = request.resource.data.diff(resource.data).affectedKeys();
+      return !affected.hasAny(['aiPlanTokens']) || (
+        'aiPlanTokens' in request.resource.data &&
+        request.resource.data.aiPlanTokens is int &&
+        request.resource.data.aiPlanTokens >= 0 &&
+        (
+          request.resource.data.aiPlanTokens <= 3 ||
+          ('aiPlanTokens' in resource.data &&
+            resource.data.aiPlanTokens is int &&
+            request.resource.data.aiPlanTokens <= resource.data.aiPlanTokens)
+        )
+      );
+    }
+
+    function isValidCustomRoutine(data) {
+      return data.keys().size() <= 50
+        && data.keys().hasOnly(['title', 'tasks', 'createdAt'])
+        && isValidOptionalString(data, 'title', 500)
+        && isValidOptionalList(data, 'tasks', 100)
+        && isValidOptionalString(data, 'createdAt', 64);
+    }
+
+    function isValidDetoxTracker(data) {
+      return data.keys().size() <= 50
+        && data.keys().hasOnly(['active', 'type', 'startTime', 'targetDuration'])
+        && (!('active' in data) || data.active is bool)
+        && isValidOptionalString(data, 'type', 100)
+        && isValidOptionalString(data, 'startTime', 64)
+        && isValidOptionalNonNegativeNumber(data, 'targetDuration', 604800);
+    }
+
+    function isValidCustomExercise(data) {
+      return data.keys().size() <= 50
+        && data.keys().hasOnly(['title', 'color', 'description', 'exercise', 'duration', 'createdAt'])
+        && isValidOptionalString(data, 'title', 200)
+        && isValidOptionalString(data, 'color', 40)
+        && isValidOptionalString(data, 'description', 2000)
+        && isValidOptionalString(data, 'exercise', 500)
+        && isValidOptionalNonNegativeNumber(data, 'duration', 86400)
+        && isValidOptionalString(data, 'createdAt', 64);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
 
     match /users/{userId} {
-      // Allow read/write only if the authenticated user matches the userId
+      // Strictly owner-only read and delete
       allow read, delete: if isOwner(userId);
-      
-      // Strict update/create enforcement to prevent horizontal escalation
-      allow create, update: if isOwner(userId)
-        // Prevent malicious privilege escalation
-        && (!('role' in request.resource.data) || request.resource.data.role == 'user')
-        && (!('isAdmin' in request.resource.data) || request.resource.data.isAdmin == false);
+
+      // Strict create enforcement: no protected server fields, non-premium only, capped free tokens
+      allow create: if isOwner(userId)
+        && !request.resource.data.keys().hasAny(protectedServerFields())
+        && hasOnlyAllowedFields(clientWritableUserFields().concat(['isPremium']))
+        && (!('isPremium' in request.resource.data) || request.resource.data.isPremium == false)
+        && (!('aiChatTokens' in request.resource.data) || (request.resource.data.aiChatTokens is int && request.resource.data.aiChatTokens >= 0 && request.resource.data.aiChatTokens <= 5))
+        && (!('aiPlanTokens' in request.resource.data) || (request.resource.data.aiPlanTokens is int && request.resource.data.aiPlanTokens >= 0 && request.resource.data.aiPlanTokens <= 3))
+        && isValidUserProfile(request.resource.data);
+
+      // Strict update enforcement: server/billing/RBAC fields immutable, no schema pollution,
+      // untouched Admin SDK fields preserved, token caps enforced
+      allow update: if isOwner(userId)
+        && areImmutableFieldsUnchanged(protectedServerFields().concat(['isPremium']))
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(clientWritableUserFields())
+        && isValidUserProfile(request.resource.data)
+        && isValidChatTokensUpdate()
+        && isValidPlanTokensUpdate();
 
       match /customRoutines/{routineId} {
-        allow read, write: if isOwner(userId);
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && isValidCustomRoutine(request.resource.data);
       }
-      
+
       match /detoxTracker/{trackerId} {
-        allow read, write: if isOwner(userId);
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && isValidDetoxTracker(request.resource.data);
       }
-      
+
       match /customExercises/{exerciseId} {
-        allow read, write: if isOwner(userId);
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && isValidCustomExercise(request.resource.data);
       }
     }
-    
-    // Global default deny - blocks everything not explicitly allowed above
+
+    // Global default deny - blocks customers, subscriptions, web_push_subscriptions,
+    // users/{userId}/push_subscriptions, and any other path (Admin SDK only)
     match /{document=**} {
       allow read, write: if false;
     }

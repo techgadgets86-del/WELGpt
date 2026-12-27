@@ -169,13 +169,35 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
                 nutritionPlan: data.nutritionPlan || undefined
               });
               
-              // Restore only backups owned by this UID (never leak another account's localStorage)
+              // Restore only backups owned by this UID (never leak another account's localStorage or server-only billing fields)
+              const PROTECTED_BACKUP_KEYS = [
+                'isPremium',
+                'paddleCustomerId',
+                'paddleSubscriptionId',
+                'subscriptionStatus',
+                'subscriptionPriceId',
+                'subscriptionProductId',
+                'subscriptionScheduledChange',
+                'role',
+                'isAdmin',
+                'hasWebPush',
+                'webPushLastRegistered',
+              ];
+              const stripProtectedFields = (obj: Record<string, unknown>) => {
+                const clean: Record<string, unknown> = { ...obj };
+                for (const key of PROTECTED_BACKUP_KEYS) {
+                  delete clean[key];
+                }
+                return clean;
+              };
+
               if (!data.dailyPlan || !data.nutritionPlan) {
                 try {
                   const fullBackupStr = localStorage.getItem(backupKey);
                   if (fullBackupStr) {
-                    const fullBackup = JSON.parse(fullBackupStr);
-                    if (fullBackup && typeof fullBackup === 'object') {
+                    const parsedBackup = JSON.parse(fullBackupStr);
+                    if (parsedBackup && typeof parsedBackup === 'object') {
+                      const fullBackup = stripProtectedFields(parsedBackup as Record<string, unknown>);
                       setProfile(prev => prev ? { ...prev, ...fullBackup } : null);
                       setDoc(doc(db, 'users', currentUser.uid), fullBackup, { merge: true }).catch(() => {});
                     }
@@ -188,7 +210,27 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
               let fullBackup: Record<string, unknown> = {};
               try {
                 const fullBackupStr = localStorage.getItem(backupKey);
-                if (fullBackupStr) fullBackup = JSON.parse(fullBackupStr);
+                if (fullBackupStr) {
+                  const parsedBackup = JSON.parse(fullBackupStr);
+                  if (parsedBackup && typeof parsedBackup === 'object') {
+                    fullBackup = { ...parsedBackup } as Record<string, unknown>;
+                    for (const key of [
+                      'isPremium',
+                      'paddleCustomerId',
+                      'paddleSubscriptionId',
+                      'subscriptionStatus',
+                      'subscriptionPriceId',
+                      'subscriptionProductId',
+                      'subscriptionScheduledChange',
+                      'role',
+                      'isAdmin',
+                      'hasWebPush',
+                      'webPushLastRegistered',
+                    ]) {
+                      delete fullBackup[key];
+                    }
+                  }
+                }
               } catch {}
               
               const mergedInit = { ...initData, ...fullBackup } as unknown as UserProfile;

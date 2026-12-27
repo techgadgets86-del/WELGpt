@@ -1,8 +1,15 @@
 import { generateWithFallbacks } from '@/lib/aiFallbackEngine';
+import { enforceAllowedOrigin, enforceRateLimit } from '@/lib/apiSecurity';
 
 export const maxDuration = 20;
 
 export async function POST(req: Request) {
+  const originError = enforceAllowedOrigin(req);
+  if (originError) return originError;
+
+  const rateError = enforceRateLimit(req, 'ai_routine_optimize', 15, 60 * 1000);
+  if (rateError) return rateError;
+
   try {
     const prompt = `You are WelBuddy, the premier AI assistant for the wellness of your user's mental and business life. Generate a completely fresh, highly optimized daily routine balancing deep business execution and nervous system recovery.
 

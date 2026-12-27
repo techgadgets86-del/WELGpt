@@ -1,13 +1,19 @@
 import { NextResponse } from 'next/server';
 import { recordSession, COUNTRY_NAMES } from '@/lib/analyticsStore';
+import {
+  applyCorsHeaders,
+  enforceRateLimit,
+  getClientIp,
+  readJsonBodyWithLimit,
+  truncateString,
+} from '@/lib/apiSecurity';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-// Helper to deduce country code from Timezone if geolocation headers are absent (e.g. localhost or plain proxy)
 function deduceCountryFromTimezone(tz?: string): { code: string; name: string } {
   if (!tz) return { code: 'US', name: 'United States' };
-  
+
   if (tz.includes('New_York') || tz.includes('Los_Angeles') || tz.includes('Chicago') || tz.includes('Denver')) {
     return { code: 'US', name: 'United States' };
   }
@@ -34,32 +40,42 @@ function deduceCountryFromTimezone(tz?: string): { code: string; name: string } 
   if (tz.includes('Dubai')) return { code: 'AE', name: 'United Arab Emirates' };
   if (tz.includes('Singapore')) return { code: 'SG', name: 'Singapore' };
   if (tz.includes('Amsterdam')) return { code: 'NL', name: 'Netherlands' };
-  
+
   return { code: 'US', name: 'United States' };
 }
 
 export async function POST(req: Request) {
+  const rateError = enforceRateLimit(req, 'analytics_track', 60, 60 * 1000);
+  if (rateError) return applyCorsHeaders(req, rateError, 'POST, OPTIONS', 'Content-Type');
+
+  const parsedBody = await readJsonBodyWithLimit<Record<string, unknown>>(req, 16 * 1024, {
+    allowEmpty: true,
+  });
+  if (!parsedBody.ok) return applyCorsHeaders(req, parsedBody.response, 'POST, OPTIONS', 'Content-Type');
+
   try {
-    const body = await req.json().catch(() => ({}));
+    const body = parsedBody.data;
     const headers = req.headers;
 
-    // 1. Extract IP
-    const forwardedFor = headers.get('x-forwarded-for');
-    const realIp = headers.get('x-real-ip');
-    let rawIp = forwardedFor ? forwardedFor.split(',')[0].trim() : (realIp || '127.0.0.1');
-    if (rawIp === '::1' || rawIp === '127.0.0.1') {
-      rawIp = '74.125.190.27'; // Standard fallback IP for geo demonstration
+    // 1. Extract & mask IP
+    let rawIp = getClientIp(req);
+    if (rawIp === '::1' || rawIp === '127.0.0.1' || rawIp === 'unknown') {
+      rawIp = '74.125.190.27';
     }
     const ipParts = rawIp.split('.');
     const maskedIp = ipParts.length === 4 ? `${ipParts[0]}.${ipParts[1]}.***.***` : rawIp;
 
     // 2. Extract Country & City from headers or timezone fallback
-    let countryCode = headers.get('x-vercel-ip-country') || headers.get('cf-ipcountry') || headers.get('x-country-code');
-    let countryName = countryCode && COUNTRY_NAMES[countryCode] ? COUNTRY_NAMES[countryCode].name : undefined;
-    let city = headers.get('x-vercel-ip-city') || body.city;
+    let countryCode =
+      headers.get('x-vercel-ip-country') ||
+      headers.get('cf-ipcountry') ||
+      headers.get('x-country-code');
+    let countryName =
+      countryCode && COUNTRY_NAMES[countryCode] ? COUNTRY_NAMES[countryCode].name : undefined;
+    const city = truncateString(headers.get('x-vercel-ip-city') || body.city, 64) || 'Local Area';
 
     if (!countryCode || countryCode === 'XX') {
-      const deduced = deduceCountryFromTimezone(body.timezone);
+      const deduced = deduceCountryFromTimezone(truncateString(body.timezone, 64));
       countryCode = deduced.code;
       countryName = deduced.name;
     }
@@ -69,7 +85,7 @@ export async function POST(req: Request) {
     }
 
     // 3. Device detection
-    const userAgent = headers.get('user-agent') || body.userAgent || '';
+    const userAgent = truncateString(headers.get('user-agent') || body.userAgent, 256);
     let device: 'mobile' | 'desktop' | 'tablet' = 'desktop';
     if (/tablet|ipad/i.test(userAgent)) {
       device = 'tablet';
@@ -77,7 +93,6 @@ export async function POST(req: Request) {
       device = 'mobile';
     }
 
-    // Browser & OS detection
     let browser = 'Chrome';
     if (/safari/i.test(userAgent) && !/chrome/i.test(userAgent)) browser = 'Safari';
     else if (/firefox/i.test(userAgent)) browser = 'Firefox';
@@ -89,24 +104,36 @@ export async function POST(req: Request) {
     else if (/iphone|ipad|ios/i.test(userAgent)) os = 'iOS';
     else if (/linux/i.test(userAgent)) os = 'Linux';
 
-    // 4. Record session
+    const requestedDevice = truncateString(body.device, 16);
+    const safeDevice: 'mobile' | 'desktop' | 'tablet' =
+      requestedDevice === 'mobile' || requestedDevice === 'tablet' || requestedDevice === 'desktop'
+        ? requestedDevice
+        : device;
+
+    const rawDuration = Number(body.durationSeconds);
+    const safeDuration =
+      Number.isFinite(rawDuration) && rawDuration >= 0 ? Math.min(86400, Math.round(rawDuration)) : undefined;
+
+    // 4. Record session with strictly bounded fields
     const session = recordSession({
-      sessionId: body.sessionId || `sess_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-      visitorId: body.visitorId || `vis_${Date.now()}`,
+      sessionId:
+        truncateString(body.sessionId, 80) ||
+        `sess_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      visitorId: truncateString(body.visitorId, 80) || `vis_${Date.now()}`,
       appId: body.appId === 'dilsev' ? 'dilsev' : 'welgpt',
-      userId: body.userId || null,
-      userEmail: body.userEmail || null,
-      durationSeconds: typeof body.durationSeconds === 'number' ? body.durationSeconds : undefined,
+      userId: truncateString(body.userId, 128) || null,
+      userEmail: truncateString(body.userEmail, 160) || null,
+      durationSeconds: safeDuration,
       country: countryName || 'United States',
-      countryCode: countryCode || 'US',
-      city: city || 'Local Area',
-      device: body.device || device,
-      browser: body.browser || browser,
-      os: body.os || os,
+      countryCode: truncateString(countryCode, 8) || 'US',
+      city,
+      device: safeDevice,
+      browser: truncateString(body.browser, 32) || browser,
+      os: truncateString(body.os, 32) || os,
       ip: maskedIp,
-      page: body.page,
-      feature: body.feature,
-      source: body.source || 'app',
+      page: truncateString(body.page, 128) || undefined,
+      feature: truncateString(body.feature, 64) || undefined,
+      source: body.source === 'landing' ? 'landing' : 'app',
     });
 
     const res = NextResponse.json({
@@ -114,27 +141,18 @@ export async function POST(req: Request) {
       sessionId: session.sessionId,
       duration: session.durationSeconds,
     });
-    res.headers.set('Access-Control-Allow-Origin', '*');
-    res.headers.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.headers.set('Access-Control-Allow-Headers', 'Content-Type');
-    return res;
+    return applyCorsHeaders(req, res, 'POST, OPTIONS', 'Content-Type');
   } catch (err: unknown) {
     console.error('[Analytics Track API] Error:', err);
     const fallbackRes = NextResponse.json(
       { success: true, offline: true },
       { status: 200 }
     );
-    fallbackRes.headers.set('Access-Control-Allow-Origin', '*');
-    fallbackRes.headers.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    fallbackRes.headers.set('Access-Control-Allow-Headers', 'Content-Type');
-    return fallbackRes;
+    return applyCorsHeaders(req, fallbackRes, 'POST, OPTIONS', 'Content-Type');
   }
 }
 
-export async function OPTIONS() {
+export async function OPTIONS(req: Request) {
   const res = new NextResponse(null, { status: 204 });
-  res.headers.set('Access-Control-Allow-Origin', '*');
-  res.headers.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.headers.set('Access-Control-Allow-Headers', 'Content-Type');
-  return res;
+  return applyCorsHeaders(req, res, 'POST, OPTIONS', 'Content-Type');
 }

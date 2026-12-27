@@ -2,7 +2,7 @@
 // WelGPT / WelBuddy Advanced Service Worker (Lock-Screen & Background Push Engine)
 // ==============================================================================
 
-const CACHE_NAME = 'welbuddy-sw-v7';
+const CACHE_NAME = 'welbuddy-sw-v8';
 const PRECACHE_URLS = [
   '/',
   '/quiz',
@@ -194,12 +194,20 @@ self.addEventListener('notificationclick', (event) => {
     return;
   }
 
-  let targetUrl = event.notification.data?.url || '/coach';
+  let rawTargetUrl = event.notification.data?.url || '/coach';
   if (event.action === 'open_routine') {
-    targetUrl = '/routine';
+    rawTargetUrl = '/routine';
   } else if (event.action === 'open_tasks') {
-    targetUrl = '/coach?tab=tasks';
+    rawTargetUrl = '/coach?tab=tasks';
   }
+  const targetUrl =
+    typeof rawTargetUrl === 'string' &&
+    rawTargetUrl.startsWith('/') &&
+    !rawTargetUrl.startsWith('//') &&
+    !rawTargetUrl.includes('\\') &&
+    !/[\u0000-\u001f\u007f]/.test(rawTargetUrl)
+      ? rawTargetUrl
+      : '/coach';
 
   event.waitUntil(
     Promise.all([

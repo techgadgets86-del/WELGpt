@@ -4,7 +4,29 @@
 "use client";
 
 import { Capacitor } from '@capacitor/core';
+import { signInAnonymously } from 'firebase/auth';
+import { auth } from './firebase';
 import { VAPID_PUBLIC_KEY } from './vapidConfig';
+
+async function getNotificationAuthHeaders(ensureSession = false): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  try {
+    let currentUser = auth.currentUser;
+    if (!currentUser && ensureSession) {
+      const cred = await signInAnonymously(auth);
+      currentUser = cred.user;
+    }
+    if (currentUser) {
+      const token = await currentUser.getIdToken();
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+    }
+  } catch {
+    // Proceed without Authorization header when optional (e.g. subscribe fallback)
+  }
+  return headers;
+}
 
 export interface NotificationPreferences {
   morningAlert: boolean;
@@ -382,14 +404,14 @@ export async function subscribeToWebPush(userId?: string): Promise<{ success: bo
     const platform = getPlatformLabel();
     const timezone = getUserTimezone();
 
-    // Send subscription to server
+    // Send subscription to server (attach Firebase ID token when available; never trust body.userId)
     try {
+      const authHeaders = await getNotificationAuthHeaders(false);
       const apiRes = await fetch('/api/notifications/subscribe', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({
           subscription: subJson,
-          userId: userId || 'anonymous',
           platform,
           timezone,
           userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
@@ -466,13 +488,13 @@ export async function syncPreferencesToServer(
       return { synced: false, timezone, error: 'No active push subscription found on this device.' };
     }
 
+    const authHeaders = await getNotificationAuthHeaders(false);
     const res = await fetch('/api/notifications/subscribe', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders,
       keepalive: true,
       body: JSON.stringify({
         subscription: subJson,
-        userId: userId || 'anonymous',
         platform: getPlatformLabel(),
         timezone,
         userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
@@ -676,9 +698,10 @@ export async function sendInstantTestNotification(
   const subPayload = activeSub ? activeSub.toJSON() : getSavedSubscription();
   if (subPayload && subPayload.endpoint) {
     try {
+      const authHeaders = await getNotificationAuthHeaders(true);
       const serverRes = await fetch('/api/notifications/test', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         keepalive: true,
         body: JSON.stringify({
           subscription: subPayload,
@@ -812,9 +835,10 @@ export async function testLockScreenNotification(options?: {
 
   if (subPayload && subPayload.endpoint) {
     try {
+      const authHeaders = await getNotificationAuthHeaders(true);
       const testRes = await fetch('/api/notifications/test', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         keepalive: true,
         body: JSON.stringify({
           subscription: subPayload,
@@ -832,7 +856,7 @@ export async function testLockScreenNotification(options?: {
         if (renewed?.success && renewed.subscription) {
           const retryRes = await fetch('/api/notifications/test', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: authHeaders,
             keepalive: true,
             body: JSON.stringify({
               subscription: renewed.subscription.toJSON(),

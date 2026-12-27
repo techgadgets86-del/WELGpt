@@ -168,13 +168,13 @@ function generateInitialData(): StoredAnalyticsData {
   const securityEvents: SecurityEvent[] = [];
 
   const welgptUsers = [
-    { email: 'tecxtherich@gmail.com', country: 'US', city: 'San Francisco' },
-    { email: 'saadkj11@gmail.com', country: 'PK', city: 'Lahore' },
-    { email: 'johnjjj153@gmail.com', country: 'US', city: 'Austin' },
-    { email: 'planetnavigators@gmail.com', country: 'GB', city: 'London' },
-    { email: 'castlecoc1999@gmail.com', country: 'CA', city: 'Vancouver' },
-    { email: 'techgadgets86@gmail.com', country: 'DE', city: 'Munich' },
-    { email: 'mrunknown.official1986@gmail.com', country: 'AU', city: 'Melbourne' },
+    { email: 'member1@example.com', country: 'US', city: 'San Francisco' },
+    { email: 'member2@example.com', country: 'PK', city: 'Lahore' },
+    { email: 'member3@example.com', country: 'US', city: 'Austin' },
+    { email: 'member4@example.com', country: 'GB', city: 'London' },
+    { email: 'member5@example.com', country: 'CA', city: 'Vancouver' },
+    { email: 'member6@example.com', country: 'DE', city: 'Munich' },
+    { email: 'member7@example.com', country: 'AU', city: 'Melbourne' },
   ];
 
   const dilsevUsers = [
@@ -184,13 +184,13 @@ function generateInitialData(): StoredAnalyticsData {
     { email: 'davidt@example.com', country: 'US', city: 'Boston' },
     { email: 'emma.reads@example.com', country: 'GB', city: 'Manchester' },
     { email: 'pete@example.com', country: 'AZ', city: 'Baku' },
-    { email: 'castlecoc1999@gmail.com', country: 'CA', city: 'Vancouver' },
-    { email: 'techgadgets86@gmail.com', country: 'TR', city: 'Izmir' },
-    { email: 'taylorsleftoenail@gmail.com', country: 'US', city: 'Chicago' },
-    { email: 'tecxtherich@gmail.com', country: 'US', city: 'San Francisco' },
-    { email: 'shassanshah213@gmail.com', country: 'PK', city: 'Islamabad' },
-    { email: 'kasibkhanjamall@gmail.com', country: 'PK', city: 'Karachi' },
-    { email: 'guest@dilsev.com', country: 'TR', city: 'Antalya' },
+    { email: 'learner1@example.com', country: 'CA', city: 'Vancouver' },
+    { email: 'learner2@example.com', country: 'TR', city: 'Izmir' },
+    { email: 'learner3@example.com', country: 'US', city: 'Chicago' },
+    { email: 'learner4@example.com', country: 'US', city: 'San Francisco' },
+    { email: 'learner5@example.com', country: 'PK', city: 'Islamabad' },
+    { email: 'learner6@example.com', country: 'PK', city: 'Karachi' },
+    { email: 'guest@example.com', country: 'TR', city: 'Antalya' },
   ];
 
   const browsers = ['Chrome', 'Safari', 'Firefox', 'Edge'];

@@ -87,7 +87,11 @@ export const adminDb: Firestore = new Proxy({} as Firestore, {
 export const adminAuth: Auth = new Proxy({} as Auth, {
   get(_target, prop) {
     const app = getOrInitApp();
-    if (!app) return () => ({});
+    if (!app) {
+      return async () => {
+        throw new Error('Firebase Admin Auth is not configured');
+      };
+    }
     try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const { getAuth } = require('firebase-admin/auth');
@@ -95,8 +99,10 @@ export const adminAuth: Auth = new Proxy({} as Auth, {
       const record = auth as unknown as Record<PropertyKey, unknown>;
       const value = record[prop];
       return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(auth) : value;
-    } catch {
-      return () => ({});
+    } catch (e) {
+      return async () => {
+        throw new Error(`Firebase Admin Auth unavailable: ${e instanceof Error ? e.message : 'unknown'}`);
+      };
     }
   },
 });

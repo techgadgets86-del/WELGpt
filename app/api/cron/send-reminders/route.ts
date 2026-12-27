@@ -1,10 +1,9 @@
 import { NextResponse } from 'next/server';
 import { adminDb, adminMessaging } from '@/lib/firebaseAdmin';
 import type { Message } from 'firebase-admin/messaging';
-import { setVapidDetails, sendNotification, type PushSubscription as WebPushSubscription } from 'web-push';
-import { VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT } from '@/lib/vapidConfig';
-
-setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
+import { sendNotification, type PushSubscription as WebPushSubscription } from 'web-push';
+import { ensureVapidConfigured } from '@/lib/vapidServer';
+import { isAllowedWebPushEndpoint, timingSafeEqualStr } from '@/lib/apiSecurity';
 
 interface StoredPrefs {
   morningAlert?: boolean;
@@ -78,9 +77,15 @@ function getHttpStatusCode(err: unknown): number {
 
 export async function GET(req: Request) {
   try {
-    const authHeader = req.headers.get('authorization');
-    if (process.env.CRON_SECRET && authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
+    // Fail-closed: CRON_SECRET must be configured and match in constant time
+    const cronSecret = process.env.CRON_SECRET?.trim();
+    const authHeader = req.headers.get('authorization') || '';
+    if (!cronSecret || !timingSafeEqualStr(authHeader, `Bearer ${cronSecret}`)) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    if (!ensureVapidConfigured()) {
+      return NextResponse.json({ error: 'Push service not configured' }, { status: 503 });
     }
 
     const urlObj = new URL(req.url);
@@ -103,7 +108,7 @@ export async function GET(req: Request) {
         checked++;
         const docData = doc.data();
         const sub = docData.subscription as WebPushSubscription | undefined;
-        if (!sub || !sub.endpoint) return;
+        if (!sub || !isAllowedWebPushEndpoint(sub.endpoint)) return;
 
         const prefs = (docData.preferences || {}) as StoredPrefs;
         if (prefs.lockScreenEnabled === false) return;
@@ -147,7 +152,7 @@ export async function GET(req: Request) {
           });
         }
 
-        const freqHours = Math.max(1, Number(prefs.hydrationFrequencyHours) || 2);
+        const freqHours = Math.max(1, Math.min(12, Number(prefs.hydrationFrequencyHours) || 2));
         if (
           prefs.hydrationNudges !== false &&
           clock.minute === 0 &&
@@ -236,11 +241,15 @@ export async function GET(req: Request) {
               },
             ],
           }),
+          signal: AbortSignal.timeout(4000),
         });
 
         const aiData = await aiResponse.json();
         if (aiData?.choices?.[0]?.message?.content) {
-          dynamicBody = aiData.choices[0].message.content.trim().replace(/^["']|["']$/g, '');
+          dynamicBody = String(aiData.choices[0].message.content)
+            .trim()
+            .replace(/^["']|["']$/g, '')
+            .slice(0, 140);
         }
       }
     } catch (e) {
@@ -318,7 +327,7 @@ export async function GET(req: Request) {
           return;
         }
         const sub = docData.subscription as WebPushSubscription | undefined;
-        if (sub && sub.endpoint) {
+        if (sub && isAllowedWebPushEndpoint(sub.endpoint)) {
           try {
             await sendNotification(sub, pushPayload, { TTL: 86400, urgency: 'high' });
             webPushSent++;
@@ -345,7 +354,6 @@ export async function GET(req: Request) {
     });
   } catch (error: unknown) {
     console.error('Error in cron job:', error);
-    const message = error instanceof Error ? error.message : 'Unknown error';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

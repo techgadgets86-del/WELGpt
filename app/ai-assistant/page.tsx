@@ -115,7 +115,7 @@ export default function AiAssistantHubPage() {
       {/* Inject Specific Schema */}
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(pageSchema) }}
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(pageSchema).replace(/</g, '\\u003c') }}
       />
 
       {/* Background ambient lighting */}

@@ -1,19 +1,39 @@
 import { NextResponse } from 'next/server';
 import { generateWithFallbacks } from '@/lib/aiFallbackEngine';
 import { ExtractionBatch, parseLocalHeuristic } from '@/lib/welbuddySmartSeparation';
+import {
+  enforceAllowedOrigin,
+  enforceRateLimit,
+  readJsonBodyWithLimit,
+  truncateString,
+} from '@/lib/apiSecurity';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
 
 export async function POST(req: Request) {
+  const originError = enforceAllowedOrigin(req);
+  if (originError) return originError;
+
+  const rateError = enforceRateLimit(req, 'ai_welbuddy_extract', 15, 60 * 1000);
+  if (rateError) return rateError;
+
+  const parsedBody = await readJsonBodyWithLimit<{
+    userMessage?: unknown;
+    assistantReply?: unknown;
+    persona?: unknown;
+  }>(req, 64 * 1024);
+  if (!parsedBody.ok) return parsedBody.response;
+
   try {
-    const { userMessage, assistantReply = '', persona = 'operator' } = await req.json();
+    const userMessage = truncateString(parsedBody.data.userMessage, 4000);
+    const assistantReply = truncateString(parsedBody.data.assistantReply, 4000);
 
     if (!userMessage && !assistantReply) {
       return NextResponse.json({ error: 'Message content is required.' }, { status: 400 });
     }
 
-    const conversationText = `USER: ${userMessage || ''}\nASSISTANT: ${assistantReply || ''}`;
+    const conversationText = `USER: ${userMessage}\nASSISTANT: ${assistantReply}`;
 
     const prompt = `You are WelBuddy™, the world's most intelligent AI executive co-pilot and nervous system regulator.
 Analyze the following conversation turn between a user and WelBuddy. 
@@ -161,7 +181,7 @@ RULES:
   } catch (err: unknown) {
     console.error('[WelBuddy Extract API] Internal Error:', err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to extract items' },
+      { error: 'Failed to process request' },
       { status: 500 }
     );
   }

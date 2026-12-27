@@ -1,11 +1,51 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
+import {
+  enforceAllowedOrigin,
+  enforceRateLimit,
+  readJsonBodyWithLimit,
+  truncateString,
+} from '@/lib/apiSecurity';
 
 export const maxDuration = 30;
 
 export async function POST(req: Request) {
+  const originError = enforceAllowedOrigin(req);
+  if (originError) return originError;
+
+  const rateError = enforceRateLimit(req, 'ai_chat', 25, 60 * 1000);
+  if (rateError) return rateError;
+
+  const parsedBody = await readJsonBodyWithLimit<{
+    messages?: unknown;
+    userContext?: unknown;
+    persona?: unknown;
+  }>(req, 64 * 1024);
+  if (!parsedBody.ok) return parsedBody.response;
+
   let extractedMessages: { role: string; content: string }[] = [];
   try {
-    const { messages, userContext, persona = "operator" } = await req.json();
+    const { messages: rawMessages, userContext: rawUserContext, persona: rawPersona = "operator" } = parsedBody.data;
+    const messages = Array.isArray(rawMessages)
+      ? rawMessages
+          .slice(-20)
+          .map((m) => {
+            const msg = m as { role?: unknown; content?: unknown };
+            return {
+              role: msg?.role === 'user' ? 'user' : 'assistant',
+              content: truncateString(msg?.content, 2000),
+            };
+          })
+          .filter((m) => m.content.length > 0)
+      : [];
+    if (messages.length === 0) {
+      return new Response(JSON.stringify({ error: 'At least one message is required' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    const userContext = truncateString(rawUserContext, 1500);
+    const persona =
+      rawPersona === 'stoic' || rawPersona === 'compassionate' ? rawPersona : 'operator';
     extractedMessages = messages;
 
     const apiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY || '';
@@ -83,7 +123,7 @@ CORE OPERATING PRINCIPLES:
     const { getFallbackResponse } = await import('@/lib/knowledgeDatabase');
     
     const lastMessage = extractedMessages.length > 0 ? extractedMessages[extractedMessages.length - 1].content : "";
-    const fallbackText = await getFallbackResponse(lastMessage, error?.message || "");
+    const fallbackText = await getFallbackResponse(lastMessage, "");
     
     // Stream the fallback text to mimic the AI SDK format
     const encoder = new TextEncoder();

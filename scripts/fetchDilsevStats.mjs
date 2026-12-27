@@ -1,9 +1,16 @@
 import { PrismaClient } from '/Volumes/Untitled 3/TK APPs/DILSEV/dilsev-webapp/node_modules/@prisma/client/default.js';
 
+const dbUrl = process.env.DILSEV_DATABASE_URL?.trim();
+
+if (!dbUrl) {
+  console.log(JSON.stringify({ success: false, error: 'DILSEV_DATABASE_URL not configured' }));
+  process.exit(0);
+}
+
 const prisma = new PrismaClient({
   datasources: {
     db: {
-      url: 'mysql://u619945738_dilsevusr:DilSev_DB_2026!@@srv1768.hstgr.io:3306/u619945738_dilsevdb',
+      url: dbUrl,
     },
   },
 });

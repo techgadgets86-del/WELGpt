@@ -1,5 +1,11 @@
 import { NextResponse } from 'next/server';
 import { generateWithFallbacks } from '@/lib/aiFallbackEngine';
+import {
+  enforceAllowedOrigin,
+  enforceRateLimit,
+  readJsonBodyWithLimit,
+  truncateString,
+} from '@/lib/apiSecurity';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -98,8 +104,23 @@ function generateLocalExtraction(rawText: string, mode: string): SynthesizeRespo
 }
 
 export async function POST(req: Request) {
+  const originError = enforceAllowedOrigin(req);
+  if (originError) return originError;
+
+  const rateError = enforceRateLimit(req, 'ai_welbuddy_synth', 15, 60 * 1000);
+  if (rateError) return rateError;
+
+  const parsedBody = await readJsonBodyWithLimit<{
+    input?: unknown;
+    mode?: unknown;
+    taskTitle?: unknown;
+  }>(req, 64 * 1024);
+  if (!parsedBody.ok) return parsedBody.response;
+
   try {
-    const { input, mode = 'brain_dump', taskTitle } = await req.json();
+    const input = truncateString(parsedBody.data.input, 6000);
+    const mode = truncateString(parsedBody.data.mode, 32) || 'brain_dump';
+    const taskTitle = truncateString(parsedBody.data.taskTitle, 300);
 
     if (!input && !taskTitle) {
       return NextResponse.json({ error: 'Input text or task title is required.' }, { status: 400 });
@@ -196,7 +217,7 @@ RULES:
   } catch (err: unknown) {
     console.error('[WelBuddy Synthesize API] Error:', err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to synthesize plan' },
+      { error: 'Failed to process request' },
       { status: 500 }
     );
   }
