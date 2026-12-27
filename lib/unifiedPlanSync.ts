@@ -18,8 +18,124 @@ export const ACTIVE_GOALS_KEY = "welgpt_active_goals";
 export const ACTIVE_COACH_MSG_KEY = "welgpt_active_coach_msg";
 export const PLAN_UPDATED_EVENT = "welgpt_plan_updated";
 export const DAILY_ROLLOVER_EVENT = "welgpt_daily_rollover";
+export const MISSED_TASKS_NOTICE_KEY = "welgpt_missed_tasks_notice";
 export const WELBUDDY_SCHEDULE_KEY = "welbuddy_routine_schedule";
 export const WELBUDDY_ROUTINE_EVENT = "welbuddy_routine_updated";
+
+export interface MissedTasksNotice {
+  date: string;
+  previousDate: string;
+  missedTitles: string[];
+  completedYesterday: number;
+  totalYesterday: number;
+  dismissed?: boolean;
+}
+
+/**
+ * Persists a cross-day missed-tasks notice so the Homescreen displays it on login/visit
+ * even if rollover already triggered on another route (/routine, /coach, etc.).
+ */
+export function saveMissedTasksNotice(notice: MissedTasksNotice): void {
+  if (typeof window === "undefined" || !notice.missedTitles || notice.missedTitles.length === 0) {
+    return;
+  }
+  try {
+    localStorage.setItem(MISSED_TASKS_NOTICE_KEY, JSON.stringify(notice));
+    window.dispatchEvent(new CustomEvent(PLAN_UPDATED_EVENT));
+  } catch {}
+}
+
+/**
+ * Reads today's active (undismissed) missed-tasks notice from yesterday's plan.
+ */
+export function readMissedTasksNotice(
+  today: string = getLocalDateString()
+): MissedTasksNotice | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(MISSED_TASKS_NOTICE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as MissedTasksNotice;
+    if (
+      !parsed ||
+      parsed.dismissed ||
+      parsed.date !== today ||
+      !Array.isArray(parsed.missedTitles) ||
+      parsed.missedTitles.length === 0
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Marks today's yesterday-missed notice as dismissed.
+ */
+export function dismissMissedTasksNotice(): void {
+  if (typeof window === "undefined") return;
+  try {
+    const raw = localStorage.getItem(MISSED_TASKS_NOTICE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as MissedTasksNotice;
+    localStorage.setItem(
+      MISSED_TASKS_NOTICE_KEY,
+      JSON.stringify({ ...parsed, dismissed: true })
+    );
+    window.dispatchEvent(new CustomEvent(PLAN_UPDATED_EVENT));
+  } catch {}
+}
+
+/**
+ * Returns uncompleted tasks from today's plan whose scheduled window has already passed
+ * (by at least graceMinutes in local time), so returning users see a helpful catch-up check-in.
+ */
+export function getMissedScheduledTasksToday(
+  plan: DailyPlanData | null,
+  now: Date = new Date(),
+  graceMinutes = 45
+): TaggedPlanTask[] {
+  if (!plan || plan.date !== getLocalDateString(now)) return [];
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+
+  const periodEndMinutes: Record<PlanPeriod, number> = {
+    morning: 12 * 60 + 30,
+    afternoon: 18 * 60 + 30,
+    evening: 23 * 60 + 30,
+  };
+  const timePattern = /^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i;
+
+  const missed: TaggedPlanTask[] = [];
+  (["morning", "afternoon", "evening"] as const).forEach((period) => {
+    const list = Array.isArray(plan[period]) ? plan[period] : [];
+    list.forEach((task) => {
+      if (task.completed) return;
+      const trimmedTime = (task.time || "").trim();
+      let isOverdue = false;
+
+      if (timePattern.test(trimmedTime)) {
+        const { startHour, startMinute } = parseTimeLabel(trimmedTime, 8);
+        if (startHour * 60 + startMinute + graceMinutes <= nowMinutes) {
+          isOverdue = true;
+        }
+      } else if (nowMinutes >= periodEndMinutes[period]) {
+        isOverdue = true;
+      }
+
+      if (isOverdue) {
+        missed.push({
+          ...task,
+          period,
+          hubLink: classifyPlanTask(task),
+        });
+      }
+    });
+  });
+
+  return missed;
+}
 
 /**
  * Returns YYYY-MM-DD in the user's LOCAL calendar timezone (never UTC).
@@ -37,14 +153,24 @@ export function getLocalDateString(date: Date = new Date()): string {
 export function resetPlanForNewDay(
   plan: DailyPlanData,
   today: string = getLocalDateString()
-): { plan: DailyPlanData; completedYesterday: number; totalYesterday: number } {
+): {
+  plan: DailyPlanData;
+  completedYesterday: number;
+  totalYesterday: number;
+  missedTitles: string[];
+} {
   let completedYesterday = 0;
   let totalYesterday = 0;
+  const missedTitles: string[] = [];
   const resetList = (list: unknown): RoutineTask[] =>
     (Array.isArray(list) ? list : []).map((t) => {
       const task = t as RoutineTask;
       totalYesterday++;
-      if (task.completed) completedYesterday++;
+      if (task.completed) {
+        completedYesterday++;
+      } else if (task.title) {
+        missedTitles.push(task.title);
+      }
       return { ...task, completed: false };
     });
 
@@ -57,6 +183,7 @@ export function resetPlanForNewDay(
     },
     completedYesterday,
     totalYesterday,
+    missedTitles,
   };
 }
 
@@ -787,13 +914,17 @@ export function useUnifiedPlan(): UnifiedPlanSnapshot & {
     if (!hydrated || !snapshot.plan || !dayKey) return;
     if (snapshot.plan.date === dayKey) return;
 
-    const { plan: refreshed, completedYesterday, totalYesterday } = resetPlanForNewDay(
-      snapshot.plan,
-      dayKey
-    );
+    const {
+      plan: refreshed,
+      completedYesterday,
+      totalYesterday,
+      missedTitles,
+    } = resetPlanForNewDay(snapshot.plan, dayKey);
     const prevDate = snapshot.plan.date;
     const rolloverNote =
-      completedYesterday > 0
+      missedTitles.length > 0
+        ? `Welcome back — you missed ${missedTitles.length} task${missedTitles.length === 1 ? "" : "s"} yesterday (${completedYesterday}/${totalYesterday} done). Your routine is refreshed for today!`
+        : completedYesterday > 0
         ? `New day ready (${completedYesterday}/${totalYesterday} completed yesterday) — your routine has been refreshed for today!`
         : `New day ready — your routine has been refreshed for today!`;
 
@@ -802,6 +933,16 @@ export function useUnifiedPlan(): UnifiedPlanSnapshot & {
       coachMessage: rolloverNote,
       syncToWelBuddy: true,
     });
+    if (missedTitles.length > 0) {
+      saveMissedTasksNotice({
+        date: dayKey,
+        previousDate: prevDate,
+        missedTitles,
+        completedYesterday,
+        totalYesterday,
+        dismissed: false,
+      });
+    }
     resetRoutineSyncedTasksCompletion();
 
     if (user && snapshot.source === "profile") {

@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useAuth, type RoutineTask } from "@/lib/AuthContext";
 import { useState, useEffect, useRef, useSyncExternalStore } from "react";
 import PremiumModal from "@/components/PremiumModal";
-import { Brain, Loader2, Activity, Sparkles, RotateCcw, LogIn, Bell, Check, X, Share } from "lucide-react";
+import { Brain, Loader2, Activity, Sparkles, RotateCcw, LogIn, Bell, Check, X, Share, AlertCircle, Clock } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useAdvancedNotifications } from "@/lib/useAdvancedNotifications";
 import { auth } from "@/lib/firebase";
@@ -24,6 +24,13 @@ import {
   readLocalUnifiedPlan,
   getLocalDateString,
   resetPlanForNewDay,
+  saveMissedTasksNotice,
+  readMissedTasksNotice,
+  dismissMissedTasksNotice,
+  getMissedScheduledTasksToday,
+  PLAN_UPDATED_EVENT,
+  type MissedTasksNotice,
+  type TaggedPlanTask,
 } from "@/lib/unifiedPlanSync";
 import { resetRoutineSyncedTasksCompletion } from "@/lib/welbuddyTaskSync";
 
@@ -60,6 +67,9 @@ export default function Home() {
   const [notifDismissed, setNotifDismissed] = useState(false);
   const [notifStatusMsg, setNotifStatusMsg] = useState<string | null>(null);
   const [isEnablingNotifs, setIsEnablingNotifs] = useState(false);
+  const [yesterdayMissedNotice, setYesterdayMissedNotice] = useState<MissedTasksNotice | null>(null);
+  const [missedTodayTasks, setMissedTodayTasks] = useState<TaggedPlanTask[]>([]);
+  const [missedTodayDismissed, setMissedTodayDismissed] = useState(false);
   
   // Selection state for goals
   
@@ -173,12 +183,16 @@ export default function Home() {
     const prevSnapshot = candidatePlan;
 
     // 1. Immediately refresh checkmarks for today across Home, Routine, WelBuddy Scheduler & WelBuddy Tasks
-    const { plan: refreshedPlan, completedYesterday, totalYesterday } = resetPlanForNewDay(
-      prevSnapshot,
-      todayDate
-    );
+    const {
+      plan: refreshedPlan,
+      completedYesterday,
+      totalYesterday,
+      missedTitles,
+    } = resetPlanForNewDay(prevSnapshot, todayDate);
     const rolloverMsg =
-      completedYesterday > 0
+      missedTitles.length > 0
+        ? `Welcome back — you missed ${missedTitles.length} task${missedTitles.length === 1 ? "" : "s"} yesterday (${completedYesterday}/${totalYesterday} done). Your routine is refreshed for today.`
+        : completedYesterday > 0
         ? `New day ready (${completedYesterday}/${totalYesterday} completed yesterday) — your routine is refreshed for today.`
         : `New day ready — your routine is refreshed for today.`;
 
@@ -187,6 +201,18 @@ export default function Home() {
       coachMessage: rolloverMsg,
       syncToWelBuddy: true,
     });
+    if (missedTitles.length > 0) {
+      const notice: MissedTasksNotice = {
+        date: todayDate,
+        previousDate: prevSnapshot.date,
+        missedTitles,
+        completedYesterday,
+        totalYesterday,
+        dismissed: false,
+      };
+      saveMissedTasksNotice(notice);
+      queueMicrotask(() => setYesterdayMissedNotice(notice));
+    }
     resetRoutineSyncedTasksCompletion();
 
     if (quizResult) {
@@ -412,6 +438,37 @@ export default function Home() {
   
   const activePlan = profile?.dailyPlan?.date ? profile.dailyPlan : quizResult?.dailyPlan || null;
   const activeCoachMessage = profile?.coachMessage || quizResult?.coachMessage;
+
+  // Hydrate & refresh missed-task notices (yesterday's rollover + today's overdue scheduled tasks)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncMissed = () => {
+      const notice = readMissedTasksNotice(getLocalDateString());
+      setYesterdayMissedNotice(notice);
+      const local = readLocalUnifiedPlan();
+      const planToCheck = profile?.dailyPlan?.date
+        ? profile.dailyPlan
+        : quizResult?.dailyPlan?.date
+        ? quizResult.dailyPlan
+        : local.plan;
+      setMissedTodayTasks(getMissedScheduledTasksToday(planToCheck));
+    };
+
+    queueMicrotask(syncMissed);
+    const interval = setInterval(syncMissed, 60000);
+    window.addEventListener(PLAN_UPDATED_EVENT, syncMissed);
+    window.addEventListener("focus", syncMissed);
+    const onVis = () => {
+      if (document.visibilityState === "visible") syncMissed();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener(PLAN_UPDATED_EVENT, syncMissed);
+      window.removeEventListener("focus", syncMissed);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [profile?.dailyPlan, quizResult?.dailyPlan]);
 
   const handleToggleHomeTask = async (taskId: string, completed: boolean) => {
     await toggleUnifiedTaskCompletion(taskId, completed, { profile, updateUserData });
@@ -740,6 +797,153 @@ export default function Home() {
             </h1>
             <p className="text-gray-300 font-medium">{subtitle}</p>
           </div>
+
+          {/* Missed-Task Check-In Notice (Yesterday Rollover or Today Overdue) */}
+          {yesterdayMissedNotice ? (
+            <div className="w-full max-w-md mx-auto mb-6 p-4 rounded-2xl bg-gradient-to-br from-amber-500/15 via-[#17122b] to-[#111127] border border-amber-400/40 shadow-[0_0_24px_rgba(245,158,11,0.12)]">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <AlertCircle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold uppercase tracking-wider text-amber-200">
+                      Missed Yesterday &bull; Fresh Start Today
+                    </p>
+                    <p className="text-xs sm:text-sm text-gray-200 mt-1 leading-relaxed">
+                      You missed{" "}
+                      <strong className="text-white">
+                        {yesterdayMissedNotice.missedTitles.length}{" "}
+                        {yesterdayMissedNotice.missedTitles.length === 1 ? "task" : "tasks"}
+                      </strong>{" "}
+                      from your plan yesterday:{" "}
+                      <span className="text-amber-100 font-medium">
+                        {yesterdayMissedNotice.missedTitles.slice(0, 2).join(", ")}
+                        {yesterdayMissedNotice.missedTitles.length > 2
+                          ? ` +${yesterdayMissedNotice.missedTitles.length - 2} more`
+                          : ""}
+                      </span>
+                      . Never miss twice &mdash; your routine is reset for today.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    dismissMissedTasksNotice();
+                    setYesterdayMissedNotice(null);
+                  }}
+                  className="text-gray-400 hover:text-white transition-colors shrink-0"
+                  aria-label="Dismiss missed task notice"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="flex items-center gap-2 mt-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const names = yesterdayMissedNotice.missedTitles.slice(0, 3).join(", ");
+                    router.push(
+                      `/coach?prompt=${encodeURIComponent(
+                        `I missed these tasks from my plan yesterday: ${names}. Help me adjust today's plan realistically so I stay consistent.`
+                      )}`
+                    );
+                  }}
+                  className="flex-1 py-2 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <Sparkles size={13} />
+                  <span>Adjust with WelBuddy</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    dismissMissedTasksNotice();
+                    setYesterdayMissedNotice(null);
+                  }}
+                  className="py-2 px-3.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-gray-200 font-semibold text-xs transition-colors"
+                >
+                  Got it
+                </button>
+              </div>
+            </div>
+          ) : missedTodayTasks.length > 0 && !missedTodayDismissed ? (
+            <div className="w-full max-w-md mx-auto mb-6 p-4 rounded-2xl bg-gradient-to-br from-amber-500/15 via-[#17122b] to-[#111127] border border-amber-400/35 shadow-[0_0_24px_rgba(245,158,11,0.1)]">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <Clock className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold uppercase tracking-wider text-amber-200">
+                      Missed Plan Task Check-In
+                    </p>
+                    <p className="text-xs text-gray-200 mt-1">
+                      You missed{" "}
+                      <strong className="text-white">
+                        {missedTodayTasks.length} scheduled{" "}
+                        {missedTodayTasks.length === 1 ? "task" : "tasks"}
+                      </strong>{" "}
+                      from today&apos;s plan:
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMissedTodayDismissed(true)}
+                  className="text-gray-400 hover:text-white transition-colors shrink-0"
+                  aria-label="Dismiss overdue task notice"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="mt-3 space-y-2">
+                {missedTodayTasks.slice(0, 3).map((t) => (
+                  <div
+                    key={t.id}
+                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-black/30 border border-white/10"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-white truncate">{t.title}</p>
+                      <p className="text-[11px] font-mono text-amber-200/80">{t.time}</p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => router.push(t.hubLink.href)}
+                        className="px-2.5 py-1 rounded-lg bg-violet-500/25 hover:bg-violet-500/40 border border-violet-400/35 text-[11px] font-semibold text-violet-100 transition-colors"
+                      >
+                        Do Now
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleHomeTask(t.id, true)}
+                        className="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/35 text-[11px] font-semibold text-emerald-200 transition-colors"
+                        aria-label={`Mark ${t.title} done`}
+                      >
+                        <Check size={12} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                {missedTodayTasks.length > 3 && (
+                  <p className="text-[11px] text-amber-200/80 px-1">
+                    +{missedTodayTasks.length - 3} more missed earlier today.
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const names = missedTodayTasks.slice(0, 3).map((t) => t.title).join(", ");
+                  router.push(
+                    `/coach?prompt=${encodeURIComponent(
+                      `I missed these scheduled tasks earlier today: ${names}. Help me reschedule or simplify the rest of my day.`
+                    )}`
+                  );
+                }}
+                className="w-full mt-3 py-2 px-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-semibold text-gray-200 transition-colors"
+              >
+                Reschedule in WelBuddy
+              </button>
+            </div>
+          ) : null}
 
           {/* 4. WELBUDDY CO-PILOT (TOP PRIORITY DUAL-ENGINE MOAT) */}
           <div className="w-full max-w-md mx-auto mb-12">
