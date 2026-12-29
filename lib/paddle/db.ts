@@ -192,19 +192,29 @@ export async function syncUserAccess(
   const now = new Date().toISOString();
 
   for (const userDoc of userDocs) {
-    console.log(`Updating access for user ${userDoc.id}: hasAccess=${hasAccess}, status=${sub?.status}`);
+    const existingUser = userDoc.data() as Record<string, unknown> | undefined;
+    const referralExpiry = typeof existingUser?.referralProExpiresAt === 'string' ? existingUser.referralProExpiresAt : null;
+    const hasActiveReferralPro = Boolean(referralExpiry && Date.parse(referralExpiry) > Date.now());
+    const effectiveAccess = hasAccess || hasActiveReferralPro;
+    const effectiveStatus = hasAccess
+      ? (sub?.status || 'active')
+      : hasActiveReferralPro
+        ? 'referral_reward'
+        : (sub?.status || 'none');
+
+    console.log(`Updating access for user ${userDoc.id}: hasAccess=${effectiveAccess}, status=${effectiveStatus}`);
 
     await userDoc.ref.set(
       {
-        isPremium: hasAccess,
+        isPremium: effectiveAccess,
         paddleCustomerId: customerId,
         paddleSubscriptionId: sub?.subscription_id || null,
-        subscriptionStatus: sub?.status || 'none',
+        subscriptionStatus: effectiveStatus,
         subscriptionPriceId: sub?.price_id || null,
         subscriptionProductId: sub?.product_id || null,
         subscriptionScheduledChange: sub?.scheduled_change_action || null,
         updatedAt: now,
-        ...(hasAccess
+        ...(effectiveAccess
           ? {
               aiPlanTokens: 999,
               aiChatTokens: 9999,

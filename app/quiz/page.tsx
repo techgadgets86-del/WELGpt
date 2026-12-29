@@ -31,6 +31,7 @@ import {
 } from "@/lib/quizRoutineBuilder";
 import { useAuth } from "@/lib/AuthContext";
 import { saveUnifiedPlan } from "@/lib/unifiedPlanSync";
+import { captureRefFromUrl, trackReferralEvent } from "@/lib/referralClient";
 
 interface Question {
   id: number;
@@ -246,14 +247,12 @@ export default function AppQuizPage() {
     stageTimersRef.current = [];
   }, []);
 
-  // Capture referral parameter safely on mount and clean up audio/timers on unmount
+  // Capture referral parameter safely on mount (URL + localStorage + cookie) and clean up audio/timers on unmount
   useEffect(() => {
     if (typeof window !== "undefined") {
       try {
-        const urlParams = new URLSearchParams(window.location.search);
-        const ref = urlParams.get("ref") || localStorage.getItem("welgpt_ref");
+        const ref = captureRefFromUrl();
         if (ref) {
-          localStorage.setItem("welgpt_ref", ref);
           queueMicrotask(() => setRefCode(ref));
         }
       } catch {}
@@ -265,7 +264,7 @@ export default function AppQuizPage() {
     };
   }, [clearAudioResources, clearStageTimers]);
 
-  // Persist generated routine once when result screen becomes visible (syncs ALL hubs)
+  // Persist generated routine once when result screen becomes visible (syncs ALL hubs) & track referral completion
   useEffect(() => {
     if (!showResult || typeof window === "undefined") return;
     try {
@@ -284,7 +283,19 @@ export default function AppQuizPage() {
         coachMessage: builtRoutine.coachMessage,
       }).catch(() => {});
     }
-  }, [showResult, builtRoutine, user, updateUserData]);
+    if (refCode && auditId) {
+      const sentKey = `welgpt_ref_quiz_${auditId}`;
+      try {
+        if (!localStorage.getItem(sentKey)) {
+          localStorage.setItem(sentKey, "1");
+          const p = user ? user.getIdToken().catch(() => null) : Promise.resolve(null);
+          p.then((idToken) =>
+            trackReferralEvent({ refCode, event: "quiz_completed", auditId, idToken })
+          ).catch(() => {});
+        }
+      } catch {}
+    }
+  }, [showResult, builtRoutine, user, updateUserData, refCode, auditId]);
 
   const stopAudio = useCallback(() => {
     clearAudioResources();

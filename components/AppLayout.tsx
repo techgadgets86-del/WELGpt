@@ -16,6 +16,7 @@ import NotificationBell from "./NotificationBell";
 import ReferralRewardModal from "./ReferralRewardModal";
 import AdvancedNotificationModal from "./AdvancedNotificationModal";
 import { usePushNotifications } from "@/lib/usePushNotifications";
+import { captureRefFromUrl, getStoredRef, trackReferralEvent } from "@/lib/referralClient";
 import { OfflineBanner } from "./OfflineBanner";
 
 const subscribeNoop = () => () => {};
@@ -42,6 +43,31 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     () => typeof window !== "undefined" && window.location.hostname.toLowerCase().startsWith("interviews."),
     () => false
   );
+
+  // Capture ?ref= globally and attribute first-touch signup once full account signs in
+  useEffect(() => {
+    captureRefFromUrl();
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!user || user.isAnonymous) return;
+    const storedRef = getStoredRef();
+    if (!storedRef) return;
+    const syncedKey = `welgpt_ref_synced_${user.uid}`;
+    try {
+      if (localStorage.getItem(syncedKey)) return;
+    } catch {}
+    let cancelled = false;
+    user.getIdToken()
+      .then((idToken) => trackReferralEvent({ refCode: storedRef, event: "signup", idToken }))
+      .then((res) => {
+        if (!cancelled && res.ok) {
+          try { localStorage.setItem(syncedKey, storedRef); } catch {}
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [user]);
 
   // Enforce Sign-In Popup if Guest for > 1 Day
   useEffect(() => {

@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { getPaddle } from "@/lib/paddle/client";
 import { TIERS, Tier } from "@/lib/paddle/tiers";
 import { useAuth } from "@/lib/AuthContext";
+import { captureRefFromUrl, getStoredRef } from "@/lib/referralClient";
 import type { PricePreviewParams, PricePreviewResponse } from "@paddle/paddle-js";
 
 interface PricingClientProps {
@@ -125,15 +126,11 @@ export default function PricingClient({ initialCountry }: PricingClientProps) {
     }, 500);
   };
 
-  // Capture affiliate / creator referral code
+  // Capture affiliate / creator / friend referral code (URL + localStorage + cookie)
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const urlParams = new URLSearchParams(window.location.search);
-      const ref = urlParams.get("ref") || localStorage.getItem("welgpt_ref") || "";
-      if (ref) {
-        setReferralCode(ref);
-        localStorage.setItem("welgpt_ref", ref);
-      }
+    const ref = captureRefFromUrl();
+    if (ref) {
+      setReferralCode(ref);
     }
   }, []);
 
@@ -236,7 +233,10 @@ export default function PricingClient({ initialCountry }: PricingClientProps) {
         return;
       }
 
-      const storedRef = referralCode || (typeof window !== "undefined" ? localStorage.getItem("welgpt_ref") || "" : "");
+      const storedRef = referralCode || getStoredRef();
+      const customData: Record<string, string> = {};
+      if (user?.uid) customData.userId = user.uid;
+      if (storedRef) customData.referral = storedRef;
 
       // Open Paddle Checkout with required settings
       paddle.Checkout.open({
@@ -253,7 +253,7 @@ export default function PricingClient({ initialCountry }: PricingClientProps) {
           },
         ],
         customer: user?.email ? { email: user.email } : undefined,
-        customData: storedRef ? { referral: storedRef } : undefined,
+        customData: Object.keys(customData).length > 0 ? customData : undefined,
       });
     } catch (err: unknown) {
       console.error("Paddle Checkout open error:", err);

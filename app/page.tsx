@@ -7,6 +7,7 @@ import PremiumModal from "@/components/PremiumModal";
 import { Brain, Loader2, Activity, Sparkles, RotateCcw, LogIn, Bell, Check, X, Share, AlertCircle, Clock } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useAdvancedNotifications } from "@/lib/useAdvancedNotifications";
+import { captureRefFromUrl } from "@/lib/referralClient";
 import { auth } from "@/lib/firebase";
 import { signInAnonymously } from "firebase/auth";
 import {
@@ -97,6 +98,8 @@ export default function Home() {
   // Ingest personalized quiz result from URL (?quiz=done...) or localStorage asynchronously to avoid cascading effect renders
   useEffect(() => {
     if (typeof window === "undefined") return;
+    // Always preserve ?ref= into localStorage + .welgpt.space cookie BEFORE stripping query params
+    captureRefFromUrl();
     const payload = parseQuizParamsFromSearch(window.location.search);
     if (payload) {
       const built = buildRoutineFromQuiz(payload);

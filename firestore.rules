@@ -38,6 +38,12 @@ rules_version = '2';
 //   - subscriptionScheduledChange: string | null (Admin SDK only)
 //   - hasWebPush: bool (Admin SDK only)
 //   - webPushLastRegistered: string (Admin SDK only)
+//   - referralCode: string (Admin SDK only)
+//   - referredBy: string (Admin SDK only)
+//   - referredAt: string (Admin SDK only)
+//   - referralCount: int (Admin SDK only)
+//   - referralProExpiresAt: string (Admin SDK only)
+//   - referralRewardGrantedAt: string (Admin SDK only)
 //
 // Subcollection: users/{userId}/customRoutines
 // Document ID: {routineId} (auto-generated)
@@ -69,6 +75,9 @@ rules_version = '2';
 //   - subscriptions/{subscriptionId}
 //   - web_push_subscriptions/{endpointHash}
 //   - users/{userId}/push_subscriptions/{endpointHash}
+//   - referral_codes/{code}
+//   - referral_events/{eventId}
+//   - referral_conversions/{conversionId}
 //
 // ===============================================================
 
@@ -133,7 +142,13 @@ service cloud.firestore {
         'subscriptionProductId',
         'subscriptionScheduledChange',
         'hasWebPush',
-        'webPushLastRegistered'
+        'webPushLastRegistered',
+        'referralCode',
+        'referredBy',
+        'referredAt',
+        'referralCount',
+        'referralProExpiresAt',
+        'referralRewardGrantedAt'
       ];
     }
 
@@ -299,7 +314,8 @@ service cloud.firestore {
     }
 
     // Global default deny - blocks customers, subscriptions, web_push_subscriptions,
-    // users/{userId}/push_subscriptions, and any other path (Admin SDK only)
+    // users/{userId}/push_subscriptions, referral_codes, referral_events,
+    // referral_conversions, and any other path (Admin SDK only)
     match /{document=**} {
       allow read, write: if false;
     }

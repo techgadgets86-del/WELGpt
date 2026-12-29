@@ -7,6 +7,7 @@ import { createPortal } from "react-dom";
 import { useAuth } from "@/lib/AuthContext";
 import { useRevenueCat } from "@/lib/useRevenueCat";
 import { getPaddle } from "@/lib/paddle/client";
+import { getStoredRef } from "@/lib/referralClient";
 import { Paddle } from "@paddle/paddle-js";
 
 const subscribeNoop = () => () => {};
@@ -52,13 +53,24 @@ export default function PremiumModal({ isOpen, onClose }: PremiumModalProps) {
   const handleSubscribe = async () => {
     setIsProcessing(true);
 
-    // Paddle Web Checkout
-    if (typeof window !== "undefined" && !window.matchMedia("(display-mode: standalone)").matches && !navigator.userAgent.includes("Capacitor")) {
+    // Paddle Web Checkout — enabled on ALL Web AND Desktop/Mobile PWA installs!
+    // Only native Capacitor mobile shells use RevenueCat.
+    const isNativeCapacitor =
+      typeof window !== "undefined" &&
+      (navigator.userAgent.includes("Capacitor") ||
+        Boolean((window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()));
+
+    if (typeof window !== "undefined" && !isNativeCapacitor) {
       setIsProcessing(false);
       if (!paddle?.Initialized) {
         alert("Payment system is still initializing. Please wait a second.");
         return;
       }
+
+      const storedRef = getStoredRef();
+      const customData: Record<string, string> = {};
+      if (user?.uid) customData.userId = user.uid;
+      if (storedRef) customData.referral = storedRef;
 
       paddle.Checkout.open({
         settings: {
@@ -68,10 +80,11 @@ export default function PremiumModal({ isOpen, onClose }: PremiumModalProps) {
           successUrl: `${window.location.origin}/welcome`
         },
         items: [{
-          priceId: process.env.NEXT_PUBLIC_PADDLE_PRICE_PRO_MONTH || "pri_01m30qhbzrs6gyp4nddqnszyat",
+          priceId: process.env.NEXT_PUBLIC_PADDLE_PRICE_PREMIUM_MONTH || process.env.NEXT_PUBLIC_PADDLE_PRICE_PRO_MONTH || "pri_01m30qhbzrs6gyp4nddqnszyat",
           quantity: 1
         }],
-        customer: user?.email ? { email: user.email } : undefined
+        customer: user?.email ? { email: user.email } : undefined,
+        customData: Object.keys(customData).length > 0 ? customData : undefined
       });
       return;
     }

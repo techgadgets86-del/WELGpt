@@ -33,6 +33,10 @@ export interface UserProfile {
   subscriptionPriceId?: string;
   subscriptionProductId?: string;
   subscriptionScheduledChange?: string | null;
+  referralCode?: string;
+  referredBy?: string;
+  referralCount?: number;
+  referralProExpiresAt?: string | null;
   aiChatTokens?: number;
   aiPlanTokens?: number;
   tokenResetDate?: string;
@@ -136,12 +140,21 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
                 }
               }
 
-              // Token Reset Logic
+              // Token Reset Logic & Referral Pro Expiry check
+              const referralProExpiresAt = typeof data.referralProExpiresAt === 'string' ? data.referralProExpiresAt : null;
+              const hasActiveReferralPro = Boolean(
+                referralProExpiresAt && Date.parse(referralProExpiresAt) > Date.now()
+              );
+              const effectiveIsPremium =
+                data.subscriptionStatus === 'referral_reward'
+                  ? hasActiveReferralPro
+                  : Boolean(data.isPremium || hasActiveReferralPro);
+
               let currentChatTokens = data.aiChatTokens ?? 5;
               let currentPlanTokens = data.aiPlanTokens ?? 3;
               let currentResetDate = data.tokenResetDate || today;
               
-              if (currentResetDate !== today && !data.isPremium) {
+              if (currentResetDate !== today && !effectiveIsPremium) {
                 currentChatTokens = 5;
                 currentPlanTokens = 3;
                 currentResetDate = today;
@@ -153,7 +166,14 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
               }
 
               setProfile({
-                isPremium: data.isPremium || false,
+                isPremium: effectiveIsPremium,
+                paddleCustomerId: data.paddleCustomerId || undefined,
+                paddleSubscriptionId: data.paddleSubscriptionId || undefined,
+                subscriptionStatus: data.subscriptionStatus || (hasActiveReferralPro ? 'referral_reward' : undefined),
+                referralCode: data.referralCode || undefined,
+                referredBy: data.referredBy || undefined,
+                referralCount: typeof data.referralCount === 'number' ? data.referralCount : 0,
+                referralProExpiresAt,
                 aiChatTokens: currentChatTokens,
                 aiPlanTokens: currentPlanTokens,
                 tokenResetDate: currentResetDate,
@@ -169,7 +189,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
                 nutritionPlan: data.nutritionPlan || undefined
               });
               
-              // Restore only backups owned by this UID (never leak another account's localStorage or server-only billing fields)
+              // Restore only backups owned by this UID (never leak another account's localStorage or server-only billing/referral fields)
               const PROTECTED_BACKUP_KEYS = [
                 'isPremium',
                 'paddleCustomerId',
@@ -178,6 +198,12 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
                 'subscriptionPriceId',
                 'subscriptionProductId',
                 'subscriptionScheduledChange',
+                'referralCode',
+                'referredBy',
+                'referralCount',
+                'referralProExpiresAt',
+                'referralRewardGrantedAt',
+                'referredAt',
                 'role',
                 'isAdmin',
                 'hasWebPush',
@@ -222,6 +248,12 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
                       'subscriptionPriceId',
                       'subscriptionProductId',
                       'subscriptionScheduledChange',
+                      'referralCode',
+                      'referredBy',
+                      'referralCount',
+                      'referralProExpiresAt',
+                      'referralRewardGrantedAt',
+                      'referredAt',
                       'role',
                       'isAdmin',
                       'hasWebPush',
