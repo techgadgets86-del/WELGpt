@@ -197,7 +197,7 @@ export default function SenseiPage() {
         title: routine.title,
         color: routine.color,
         description: routine.description,
-        diagram: "AI GENERATED VECTOR",
+        diagram: "Biomechanical Motion Guide",
         exercise: routine.exercise,
         duration: routine.duration || 180,
         icon: <Sparkles className="text-white" size={24} />
@@ -302,7 +302,7 @@ export default function SenseiPage() {
           ...bodyData,
           [routineId]: {
             ...newRoutine,
-            diagram: "AI GENERATED VECTOR",
+            diagram: "Biomechanical Motion Guide",
             icon: <Sparkles className="text-white" size={24} />
           }
         };
@@ -910,23 +910,29 @@ export default function SenseiPage() {
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 1.05 }}
-            className="fixed inset-0 z-50 bg-[#050510]/95 backdrop-blur-xl flex flex-col items-center justify-center p-4"
+            className="fixed inset-0 z-50 bg-[#050510]/95 backdrop-blur-xl flex flex-col items-center justify-start sm:justify-center p-4 py-14 overflow-y-auto overscroll-contain"
           >
             <button 
               onClick={endExercise}
-              className="absolute top-8 right-8 p-4 bg-white/10 rounded-full hover:bg-white/20 transition-colors text-white"
+              aria-label="Close active workout"
+              className="fixed top-4 right-4 sm:top-8 sm:right-8 z-20 p-3 sm:p-4 bg-white/10 rounded-full hover:bg-white/20 transition-colors text-white"
             >
-              <X size={24} />
+              <X size={22} />
             </button>
 
             <motion.div 
               initial={{ y: 20, opacity: 0 }}
               animate={{ y: 0, opacity: 1 }}
               transition={{ delay: 0.2 }}
-              className="text-center"
+              className="text-center w-full max-w-2xl my-auto"
             >
-              <div className="mb-8 relative group">
-                <AnimatedGuide part={activeExercise as string} color={bodyData[activeExercise].color} />
+              <div className="mb-6 relative group">
+                <AnimatedGuide
+                  part={activeExercise as string}
+                  color={bodyData[activeExercise].color}
+                  exercise={bodyData[activeExercise].exercise}
+                  isCardio={isCardioMode}
+                />
               </div>
               <button
                 onClick={() => toggleSound(activeExercise as string, "binaural", 40)}
