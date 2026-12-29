@@ -17,6 +17,100 @@ function getLocalDateStr(): string {
   return `${y}-${m}-${d}`;
 }
 
+function archiveDailyHistory(plan: { date?: string; morning?: RoutineTask[]; afternoon?: RoutineTask[]; evening?: RoutineTask[] }): void {
+  if (typeof window === 'undefined' || !plan?.date) return;
+  try {
+    const countList = (list: unknown) => {
+      const arr = Array.isArray(list) ? list : [];
+      const done = arr.filter((t) => Boolean((t as RoutineTask)?.completed)).length;
+      return { done, total: arr.length };
+    };
+    const m = countList(plan.morning);
+    const a = countList(plan.afternoon);
+    const e = countList(plan.evening);
+    const completed = m.done + a.done + e.done;
+    const total = m.total + a.total + e.total;
+    const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
+
+    const raw = localStorage.getItem('welgpt_daily_history');
+    const parsed = raw ? JSON.parse(raw) : {};
+    const map = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? { ...parsed } : {};
+    map[plan.date] = {
+      date: plan.date,
+      completed,
+      total,
+      percent,
+      focusPct: percent,
+      calmPct: percent,
+      energyPct: percent,
+      morningDone: m.done,
+      morningTotal: m.total,
+      afternoonDone: a.done,
+      afternoonTotal: a.total,
+      eveningDone: e.done,
+      eveningTotal: e.total,
+    };
+    const keys = Object.keys(map).sort().slice(-30);
+    const trimmed: Record<string, unknown> = {};
+    keys.forEach((k) => { trimmed[k] = map[k]; });
+    localStorage.setItem('welgpt_daily_history', JSON.stringify(trimmed));
+  } catch {}
+}
+
+function resetStaleDailyPlan(
+  plan: { date?: string; morning?: RoutineTask[]; afternoon?: RoutineTask[]; evening?: RoutineTask[] } | null | undefined,
+  today: string
+): {
+  plan: { date: string; morning: RoutineTask[]; afternoon: RoutineTask[]; evening: RoutineTask[] } | null;
+  didRollover: boolean;
+  missedTitles: string[];
+  completedYesterday: number;
+  totalYesterday: number;
+  previousDate: string;
+} {
+  if (!plan || !plan.date || plan.date === today) {
+    return {
+      plan: plan ? {
+        date: plan.date || today,
+        morning: Array.isArray(plan.morning) ? plan.morning : [],
+        afternoon: Array.isArray(plan.afternoon) ? plan.afternoon : [],
+        evening: Array.isArray(plan.evening) ? plan.evening : [],
+      } : null,
+      didRollover: false,
+      missedTitles: [],
+      completedYesterday: 0,
+      totalYesterday: 0,
+      previousDate: plan?.date || today,
+    };
+  }
+
+  let completedYesterday = 0;
+  let totalYesterday = 0;
+  const missedTitles: string[] = [];
+  const resetArr = (list: unknown): RoutineTask[] =>
+    (Array.isArray(list) ? list : []).map((t) => {
+      const task = t as RoutineTask;
+      totalYesterday++;
+      if (task.completed) completedYesterday++;
+      else if (task.title) missedTitles.push(task.title);
+      return { ...task, completed: false };
+    });
+
+  return {
+    plan: {
+      date: today,
+      morning: resetArr(plan.morning),
+      afternoon: resetArr(plan.afternoon),
+      evening: resetArr(plan.evening),
+    },
+    didRollover: true,
+    missedTitles,
+    completedYesterday,
+    totalYesterday,
+    previousDate: plan.date,
+  };
+}
+
 export interface RoutineTask {
   id: string;
   time: string;
@@ -165,6 +259,46 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
                 }, { merge: true }).catch(() => {});
               }
 
+              // Auto-rollover stale Firestore dailyPlan so yesterday's checkmarks never leak into today
+              let effectiveDailyPlan = data.dailyPlan || null;
+              let effectiveCoachMessage = data.coachMessage || undefined;
+              if (data.dailyPlan && typeof data.dailyPlan === 'object' && data.dailyPlan.date && data.dailyPlan.date !== today) {
+                archiveDailyHistory(data.dailyPlan);
+                const rolled = resetStaleDailyPlan(data.dailyPlan, today);
+                if (rolled.didRollover && rolled.plan) {
+                  effectiveDailyPlan = rolled.plan;
+                  const rolloverMsg =
+                    rolled.missedTitles.length > 0
+                      ? `Welcome back — you missed ${rolled.missedTitles.length} task${rolled.missedTitles.length === 1 ? "" : "s"} yesterday (${rolled.completedYesterday}/${rolled.totalYesterday} done). Your routine is refreshed for today!`
+                      : rolled.completedYesterday > 0
+                      ? `New day ready (${rolled.completedYesterday}/${rolled.totalYesterday} completed yesterday) — your routine is refreshed for today!`
+                      : `New day ready — your routine is refreshed for today!`;
+                  effectiveCoachMessage = rolloverMsg;
+                  setDoc(userRef, {
+                    dailyPlan: rolled.plan,
+                    coachMessage: rolloverMsg,
+                  }, { merge: true }).catch(() => {});
+                  if (rolled.missedTitles.length > 0 && typeof window !== 'undefined') {
+                    try {
+                      localStorage.setItem('welgpt_missed_tasks_notice', JSON.stringify({
+                        date: today,
+                        previousDate: rolled.previousDate,
+                        missedTitles: rolled.missedTitles,
+                        completedYesterday: rolled.completedYesterday,
+                        totalYesterday: rolled.totalYesterday,
+                        dismissed: false,
+                      }));
+                    } catch {}
+                  }
+                  if (typeof window !== 'undefined') {
+                    try {
+                      localStorage.setItem('welgpt_active_plan', JSON.stringify(rolled.plan));
+                      window.dispatchEvent(new CustomEvent('welgpt_plan_updated'));
+                    } catch {}
+                  }
+                }
+              }
+
               setProfile({
                 isPremium: effectiveIsPremium,
                 paddleCustomerId: data.paddleCustomerId || undefined,
@@ -184,8 +318,8 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
                 goals: data.goals || [],
                 preferences: data.preferences || { dietary: "none", fitnessLevel: "beginner", focusAreas: [] },
                 recentActivity: data.recentActivity || [],
-                dailyPlan: data.dailyPlan || null,
-                coachMessage: data.coachMessage || undefined,
+                dailyPlan: effectiveDailyPlan,
+                coachMessage: effectiveCoachMessage,
                 nutritionPlan: data.nutritionPlan || undefined
               });
               
@@ -224,6 +358,10 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
                     const parsedBackup = JSON.parse(fullBackupStr);
                     if (parsedBackup && typeof parsedBackup === 'object') {
                       const fullBackup = stripProtectedFields(parsedBackup as Record<string, unknown>);
+                      if (fullBackup.dailyPlan && typeof fullBackup.dailyPlan === 'object') {
+                        const rolledBackup = resetStaleDailyPlan(fullBackup.dailyPlan as UserProfile['dailyPlan'], today);
+                        fullBackup.dailyPlan = rolledBackup.plan;
+                      }
                       setProfile(prev => prev ? { ...prev, ...fullBackup } : null);
                       setDoc(doc(db, 'users', currentUser.uid), fullBackup, { merge: true }).catch(() => {});
                     }
@@ -410,6 +548,9 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       } catch {}
       try {
         localStorage.setItem('welgpt_backup_plan', JSON.stringify(newPlan));
+        localStorage.setItem('welgpt_active_plan', JSON.stringify(newPlan));
+        archiveDailyHistory(newPlan);
+        window.dispatchEvent(new CustomEvent('welgpt_plan_updated'));
       } catch {}
 
       if (completed) {

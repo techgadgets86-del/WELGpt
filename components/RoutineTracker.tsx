@@ -14,7 +14,7 @@ import {
   syncExerciseToWelBuddyTasks, 
   isExerciseTask 
 } from "@/lib/welbuddyTaskSync";
-import { classifyPlanTask, toggleUnifiedTaskCompletion } from "@/lib/unifiedPlanSync";
+import { classifyPlanTask, getLocalDateString, toggleUnifiedTaskCompletion } from "@/lib/unifiedPlanSync";
 
 export interface Task {
   id: string;
@@ -64,11 +64,13 @@ export default function RoutineTracker({ morningTasks = INITIAL_MORNING_TASKS, a
   };
 
   useEffect(() => {
+    const today = getLocalDateString();
     const initialCompleted = new Set<string>();
     [...morningTasks, ...afternoonTasks, ...eveningTasks, ...customTasks].forEach((t) => {
       if (t.completed) initialCompleted.add(t.id);
     });
-    if (profile?.dailyPlan) {
+    // Only merge Firestore profile checkmarks when profile.dailyPlan is strictly for TODAY
+    if (profile?.dailyPlan?.date === today) {
       (['morning', 'afternoon', 'evening'] as const).forEach((time) => {
         profile.dailyPlan![time]?.forEach((t) => {
           if (t.completed) initialCompleted.add(t.id);
@@ -82,7 +84,7 @@ export default function RoutineTracker({ morningTasks = INITIAL_MORNING_TASKS, a
     syncAllRoutineExercises({
       routineTasks: [...morningTasks, ...afternoonTasks, ...eveningTasks],
       customTasks,
-      dailyPlan: profile?.dailyPlan,
+      dailyPlan: profile?.dailyPlan?.date === today ? profile.dailyPlan : undefined,
       skipDefaults: Boolean(profile?.dailyPlan?.date || morningTasks !== INITIAL_MORNING_TASKS),
     });
   }, [profile?.dailyPlan, morningTasks, afternoonTasks, eveningTasks, customTasks]);

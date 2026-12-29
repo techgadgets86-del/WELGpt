@@ -19,8 +19,27 @@ export const ACTIVE_COACH_MSG_KEY = "welgpt_active_coach_msg";
 export const PLAN_UPDATED_EVENT = "welgpt_plan_updated";
 export const DAILY_ROLLOVER_EVENT = "welgpt_daily_rollover";
 export const MISSED_TASKS_NOTICE_KEY = "welgpt_missed_tasks_notice";
+export const DAILY_HISTORY_KEY = "welgpt_daily_history";
 export const WELBUDDY_SCHEDULE_KEY = "welbuddy_routine_schedule";
+export const WELBUDDY_SCHEDULE_DATE_KEY = "welbuddy_schedule_date";
+export const WELBUDDY_TASKS_DATE_KEY = "welbuddy_tasks_date";
 export const WELBUDDY_ROUTINE_EVENT = "welbuddy_routine_updated";
+
+export interface DailyProgressEntry {
+  date: string;
+  completed: number;
+  total: number;
+  percent: number;
+  focusPct: number;
+  calmPct: number;
+  energyPct: number;
+  morningDone: number;
+  morningTotal: number;
+  afternoonDone: number;
+  afternoonTotal: number;
+  eveningDone: number;
+  eveningTotal: number;
+}
 
 export interface MissedTasksNotice {
   date: string;
@@ -537,6 +556,166 @@ export function isDefaultWelBuddySchedule(rawBlocks: unknown): boolean {
 }
 
 /**
+ * Computes exact completion & pillar metrics (Focus, Calm, Energy) from a DailyPlanData.
+ */
+export function computePlanMetrics(plan: DailyPlanData | null, dateOverride?: string): DailyProgressEntry {
+  const date = dateOverride || plan?.date || getLocalDateString();
+  if (!plan) {
+    return {
+      date,
+      completed: 0,
+      total: 0,
+      percent: 0,
+      focusPct: 0,
+      calmPct: 0,
+      energyPct: 0,
+      morningDone: 0,
+      morningTotal: 0,
+      afternoonDone: 0,
+      afternoonTotal: 0,
+      eveningDone: 0,
+      eveningTotal: 0,
+    };
+  }
+
+  let morningDone = 0;
+  let morningTotal = 0;
+  let afternoonDone = 0;
+  let afternoonTotal = 0;
+  let eveningDone = 0;
+  let eveningTotal = 0;
+
+  let focusDone = 0;
+  let focusTotal = 0;
+  let calmDone = 0;
+  let calmTotal = 0;
+  let energyDone = 0;
+  let energyTotal = 0;
+
+  (["morning", "afternoon", "evening"] as const).forEach((period) => {
+    const list = Array.isArray(plan[period]) ? plan[period] : [];
+    list.forEach((task) => {
+      const done = Boolean(task.completed);
+      if (period === "morning") {
+        morningTotal++;
+        if (done) morningDone++;
+      } else if (period === "afternoon") {
+        afternoonTotal++;
+        if (done) afternoonDone++;
+      } else {
+        eveningTotal++;
+        if (done) eveningDone++;
+      }
+
+      const hub = classifyPlanTask(task);
+      const lower = `${task.title || ""} ${task.desc || ""}`.toLowerCase();
+      if (
+        hub.hub === "welbuddy" ||
+        (hub.hub === "meditation" && (hub.badge === "40Hz Focus" || /deep\s*work|focus|ultradian|detox/.test(lower)))
+      ) {
+        focusTotal++;
+        if (done) focusDone++;
+      }
+      if (hub.hub === "meditation") {
+        calmTotal++;
+        if (done) calmDone++;
+      }
+      if (
+        hub.hub === "sensei" ||
+        hub.hub === "nutrition" ||
+        /hydration|sunlight|photon|circadian\s*light/.test(lower)
+      ) {
+        energyTotal++;
+        if (done) energyDone++;
+      }
+    });
+  });
+
+  const completed = morningDone + afternoonDone + eveningDone;
+  const total = morningTotal + afternoonTotal + eveningTotal;
+  const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
+
+  return {
+    date,
+    completed,
+    total,
+    percent,
+    focusPct: focusTotal > 0 ? Math.round((focusDone / focusTotal) * 100) : percent,
+    calmPct: calmTotal > 0 ? Math.round((calmDone / calmTotal) * 100) : percent,
+    energyPct: energyTotal > 0 ? Math.round((energyDone / energyTotal) * 100) : percent,
+    morningDone,
+    morningTotal,
+    afternoonDone,
+    afternoonTotal,
+    eveningDone,
+    eveningTotal,
+  };
+}
+
+/**
+ * Persists a day's final/live completion metrics into local history (last 30 days).
+ */
+export function recordDailyProgressSnapshot(plan: DailyPlanData | null): void {
+  if (typeof window === "undefined" || !plan?.date) return;
+  try {
+    const raw = localStorage.getItem(DAILY_HISTORY_KEY);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, DailyProgressEntry>) : {};
+    const map: Record<string, DailyProgressEntry> =
+      parsed && typeof parsed === "object" && !Array.isArray(parsed) ? { ...parsed } : {};
+
+    map[plan.date] = computePlanMetrics(plan, plan.date);
+
+    // Keep last 30 calendar entries sorted ascending
+    const keys = Object.keys(map).sort().slice(-30);
+    const trimmed: Record<string, DailyProgressEntry> = {};
+    keys.forEach((k) => {
+      trimmed[k] = map[k];
+    });
+    localStorage.setItem(DAILY_HISTORY_KEY, JSON.stringify(trimmed));
+  } catch {}
+}
+
+/**
+ * Reads the last N local calendar days of progress history, overlaying liveTodayPlan for today.
+ */
+export function readDailyProgressHistory(
+  days = 7,
+  liveTodayPlan?: DailyPlanData | null
+): DailyProgressEntry[] {
+  const safeDays = Math.max(1, Math.min(30, days));
+  let map: Record<string, DailyProgressEntry> = {};
+  if (typeof window !== "undefined") {
+    try {
+      const raw = localStorage.getItem(DAILY_HISTORY_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          map = parsed as Record<string, DailyProgressEntry>;
+        }
+      }
+    } catch {}
+  }
+
+  const todayDate = new Date();
+  const todayStr = getLocalDateString(todayDate);
+  const result: DailyProgressEntry[] = [];
+
+  for (let i = safeDays - 1; i >= 0; i--) {
+    const d = new Date(todayDate.getFullYear(), todayDate.getMonth(), todayDate.getDate() - i);
+    const key = getLocalDateString(d);
+    if (key === todayStr && liveTodayPlan && liveTodayPlan.date === todayStr) {
+      result.push(computePlanMetrics(liveTodayPlan, todayStr));
+    } else if (map[key]) {
+      result.push(map[key]);
+    } else {
+      result.push(computePlanMetrics(null, key));
+    }
+  }
+
+  return result;
+}
+
+/**
  * Authoritatively saves the active plan across localStorage, Quiz cache,
  * WelBuddy Scheduler, WelBuddy Tasks, and notifies every mounted hub.
  */
@@ -547,6 +726,7 @@ export function saveUnifiedPlan(
     coachMessage?: string;
     quizResult?: QuizRoutineResult | null;
     syncToWelBuddy?: boolean;
+    isNewDayRollover?: boolean;
   }
 ): void {
   if (typeof window === "undefined" || !plan) return;
@@ -560,6 +740,7 @@ export function saveUnifiedPlan(
 
   try {
     localStorage.setItem(ACTIVE_PLAN_KEY, JSON.stringify(normalizedPlan));
+    recordDailyProgressSnapshot(normalizedPlan);
 
     if (opts?.goals) {
       localStorage.setItem(ACTIVE_GOALS_KEY, JSON.stringify(opts.goals));
@@ -591,27 +772,30 @@ export function saveUnifiedPlan(
       const planBlocks = planToWelBuddyBlocks(normalizedPlan);
       const planIds = new Set(planBlocks.map((b) => b.id));
 
-      // Keep any extra custom/extracted blocks the user added via WelBuddy Co-Pilot chat
+      // Keep any extra custom/extracted blocks ONLY during same-day updates (not across midnight rollover)
       let preservedCustom: WelBuddyScheduleBlock[] = [];
-      try {
-        const prevRaw = localStorage.getItem(WELBUDDY_SCHEDULE_KEY);
-        if (prevRaw) {
-          const prevParsed = JSON.parse(prevRaw);
-          if (Array.isArray(prevParsed) && !isDefaultWelBuddySchedule(prevParsed)) {
-            preservedCustom = prevParsed.filter(
-              (b: WelBuddyScheduleBlock) =>
-                !planIds.has(b.id) &&
-                !DEFAULT_WELBUDDY_IDS.has(b.id) &&
-                !b.id.startsWith("quiz-")
-            );
+      if (!opts?.isNewDayRollover) {
+        try {
+          const prevRaw = localStorage.getItem(WELBUDDY_SCHEDULE_KEY);
+          if (prevRaw) {
+            const prevParsed = JSON.parse(prevRaw);
+            if (Array.isArray(prevParsed) && !isDefaultWelBuddySchedule(prevParsed)) {
+              preservedCustom = prevParsed.filter(
+                (b: WelBuddyScheduleBlock) =>
+                  !planIds.has(b.id) &&
+                  !DEFAULT_WELBUDDY_IDS.has(b.id) &&
+                  !b.id.startsWith("quiz-")
+              );
+            }
           }
-        }
-      } catch {}
+        } catch {}
+      }
 
       const mergedBlocks = [...planBlocks, ...preservedCustom].sort(
         (a, b) => a.startHour * 60 + a.startMinute - (b.startHour * 60 + b.startMinute)
       );
       localStorage.setItem(WELBUDDY_SCHEDULE_KEY, JSON.stringify(mergedBlocks));
+      localStorage.setItem(WELBUDDY_SCHEDULE_DATE_KEY, normalizedPlan.date);
 
       // Sync only real exercises from the user's active plan (not hardcoded defaults)
       syncAllRoutineExercises({ dailyPlan: normalizedPlan, skipDefaults: true });
@@ -666,6 +850,7 @@ export async function toggleUnifiedTaskCompletion(
       if (local.plan) {
         const { updated } = updateTaskInPlan(local.plan, taskId, completed);
         localStorage.setItem(ACTIVE_PLAN_KEY, JSON.stringify(updated));
+        recordDailyProgressSnapshot(updated);
         if (local.quizResult) {
           localStorage.setItem(
             QUIZ_RESULT_KEY,
@@ -796,7 +981,9 @@ export function useUnifiedPlan(): UnifiedPlanSnapshot & {
     window.addEventListener("storage", bump);
     window.addEventListener("focus", checkDay);
     document.addEventListener("visibilitychange", onVis);
+    const midnightTimer = setInterval(checkDay, 60_000);
     return () => {
+      clearInterval(midnightTimer);
       window.removeEventListener(PLAN_UPDATED_EVENT, bump);
       window.removeEventListener(WELBUDDY_ROUTINE_EVENT, bump);
       window.removeEventListener("storage", bump);
@@ -813,18 +1000,28 @@ export function useUnifiedPlan(): UnifiedPlanSnapshot & {
     // Use localVersion as explicit refresh marker when localStorage changes
     void localVersion;
 
+    const today = dayKey || (hydrated ? getLocalDateString() : "");
     let plan: DailyPlanData | null = null;
     let source: UnifiedPlanSnapshot["source"] = "none";
 
     if (profile?.dailyPlan?.date) {
-      plan = profile.dailyPlan;
-      source = "profile";
+      // Never let a stale Firestore snapshot override a freshly rolled-over local plan for today
+      if (profile.dailyPlan.date === today) {
+        plan = profile.dailyPlan;
+        source = "profile";
+      } else if (local.plan?.date === today) {
+        plan = local.plan;
+        source = "profile";
+      } else {
+        plan = profile.dailyPlan;
+        source = "profile";
+      }
+    } else if (local.plan?.date) {
+      plan = local.plan;
+      source = local.quizResult?.dailyPlan?.date ? "quiz" : "local";
     } else if (local.quizResult?.dailyPlan?.date) {
       plan = local.quizResult.dailyPlan;
       source = "quiz";
-    } else if (local.plan?.date) {
-      plan = local.plan;
-      source = "local";
     }
 
     const goals =
@@ -875,7 +1072,7 @@ export function useUnifiedPlan(): UnifiedPlanSnapshot & {
       totalCount,
       source,
     };
-  }, [hydrated, localVersion, profile?.dailyPlan, profile?.goals, profile?.coachMessage]);
+  }, [hydrated, localVersion, dayKey, profile?.dailyPlan, profile?.goals, profile?.coachMessage]);
 
   const toggleTask = useCallback(
     async (taskId: string, completed: boolean) => {
@@ -912,7 +1109,17 @@ export function useUnifiedPlan(): UnifiedPlanSnapshot & {
   // Works for signed-in Firestore users AND guest/quiz/localStorage users!
   useEffect(() => {
     if (!hydrated || !snapshot.plan || !dayKey) return;
-    if (snapshot.plan.date === dayKey) return;
+
+    // If local plan is already today, push it to Firestore if Firestore still lags behind
+    if (snapshot.plan.date === dayKey) {
+      if (user && profile?.dailyPlan?.date && profile.dailyPlan.date !== dayKey) {
+        updateUserData({ dailyPlan: snapshot.plan }).catch(() => {});
+      }
+      return;
+    }
+
+    // Archive yesterday's final completion before resetting checkmarks
+    recordDailyProgressSnapshot(snapshot.plan);
 
     const {
       plan: refreshed,
@@ -932,6 +1139,7 @@ export function useUnifiedPlan(): UnifiedPlanSnapshot & {
       goals: snapshot.goals,
       coachMessage: rolloverNote,
       syncToWelBuddy: true,
+      isNewDayRollover: true,
     });
     if (missedTitles.length > 0) {
       saveMissedTasksNotice({
@@ -944,6 +1152,9 @@ export function useUnifiedPlan(): UnifiedPlanSnapshot & {
       });
     }
     resetRoutineSyncedTasksCompletion();
+    try {
+      localStorage.setItem(WELBUDDY_TASKS_DATE_KEY, dayKey);
+    } catch {}
 
     if (user && snapshot.source === "profile") {
       updateUserData({
@@ -965,7 +1176,7 @@ export function useUnifiedPlan(): UnifiedPlanSnapshot & {
         })
       );
     } catch {}
-  }, [hydrated, dayKey, snapshot.plan, snapshot.goals, snapshot.source, user, updateUserData]);
+  }, [hydrated, dayKey, snapshot.plan, snapshot.goals, snapshot.source, profile?.dailyPlan?.date, user, updateUserData]);
 
   return { ...snapshot, toggleTask, applyPlan, hydrated };
 }

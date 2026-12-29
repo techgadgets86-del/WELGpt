@@ -26,6 +26,7 @@ import {
   getSavedWelBuddyTasks, 
   saveWelBuddyTasks 
 } from "@/lib/welbuddyTaskSync";
+import { getLocalDateString, WELBUDDY_TASKS_DATE_KEY } from "@/lib/unifiedPlanSync";
 
 export type { WelBuddyTask };
 
@@ -82,7 +83,7 @@ const DEFAULT_TASKS: WelBuddyTask[] = [
     category: "wellness",
     priority: "quick",
     estimatedMinutes: 5,
-    completed: true,
+    completed: false,
     createdAt: Date.now() - 14400000,
   },
 ];
@@ -104,33 +105,62 @@ export default function WelBuddyTasks({
   const [newMinutes, setNewMinutes] = useState(45);
   const [breakingDownId, setBreakingDownId] = useState<string | null>(null);
 
-  // Load and auto-sync routine exercises on mount
+  // Load, roll over on new local day, and auto-sync routine exercises on mount
   useEffect(() => {
-    // 1. Sync any exercises from daily plan / default routines into WelBuddy Tasks
-    syncAllRoutineExercises({ dailyPlan: profile?.dailyPlan });
-
     const loadTasks = () => {
-      const saved = getSavedWelBuddyTasks();
-      if (saved.length > 0) {
-        setTasks(saved);
-      } else {
-        setTasks(DEFAULT_TASKS);
-        saveWelBuddyTasks(DEFAULT_TASKS);
+      const today = getLocalDateString();
+      const storedDate = localStorage.getItem(WELBUDDY_TASKS_DATE_KEY);
+      const isNewDay = storedDate !== today;
+
+      let current = getSavedWelBuddyTasks();
+      if (current.length === 0) {
+        current = DEFAULT_TASKS.map((t) => ({ ...t, completed: false }));
+        localStorage.setItem(WELBUDDY_TASKS_DATE_KEY, today);
+        saveWelBuddyTasks(current);
+      } else if (isNewDay) {
+        // Daily reset: uncheck routine-synced tasks & drop completed one-off tasks from previous days
+        current = current
+          .filter((t) => t.fromRoutine || !t.completed)
+          .map((t) =>
+            t.fromRoutine
+              ? {
+                  ...t,
+                  completed: false,
+                  subTasks: t.subTasks?.map((st) => ({ ...st, completed: false })),
+                }
+              : t
+          );
+        localStorage.setItem(WELBUDDY_TASKS_DATE_KEY, today);
+        saveWelBuddyTasks(current);
       }
+
+      syncAllRoutineExercises({ dailyPlan: profile?.dailyPlan });
+      const refreshed = getSavedWelBuddyTasks();
+      setTasks(refreshed.length > 0 ? refreshed : current);
     };
 
     loadTasks();
 
-    // Listen for real-time task updates from Routine Tracker or Chat
     const handleUpdate = () => {
       const current = getSavedWelBuddyTasks();
       if (current.length > 0) setTasks(current);
     };
+    const onVis = () => {
+      if (document.visibilityState === "visible") loadTasks();
+    };
+    const midnightTimer = setInterval(loadTasks, 60_000);
 
     window.addEventListener("welbuddy_tasks_updated", handleUpdate);
+    window.addEventListener("welgpt_daily_rollover", loadTasks);
+    window.addEventListener("focus", loadTasks);
+    document.addEventListener("visibilitychange", onVis);
     window.addEventListener("storage", handleUpdate);
     return () => {
+      clearInterval(midnightTimer);
       window.removeEventListener("welbuddy_tasks_updated", handleUpdate);
+      window.removeEventListener("welgpt_daily_rollover", loadTasks);
+      window.removeEventListener("focus", loadTasks);
+      document.removeEventListener("visibilitychange", onVis);
       window.removeEventListener("storage", handleUpdate);
     };
   }, [profile?.dailyPlan]);
@@ -138,6 +168,7 @@ export default function WelBuddyTasks({
   // Sync tasks on change
   const saveTasks = (updated: WelBuddyTask[]) => {
     setTasks(updated);
+    localStorage.setItem(WELBUDDY_TASKS_DATE_KEY, getLocalDateString());
     saveWelBuddyTasks(updated);
   };
 

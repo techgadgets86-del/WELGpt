@@ -30,6 +30,8 @@ import {
   dismissMissedTasksNotice,
   getMissedScheduledTasksToday,
   PLAN_UPDATED_EVENT,
+  recordDailyProgressSnapshot,
+  WELBUDDY_TASKS_DATE_KEY,
   type MissedTasksNotice,
   type TaggedPlanTask,
 } from "@/lib/unifiedPlanSync";
@@ -140,9 +142,10 @@ export default function Home() {
     } catch {}
   }, []);
 
-  // Keep local unified store (Routine, WelBuddy, Sensei, Meditation, Quotes) synced with Firestore profile plan
+  // Keep local unified store (Routine, WelBuddy, Sensei, Meditation, Quotes) synced ONLY when profile plan is for today
   useEffect(() => {
     if (!profile?.dailyPlan?.date) return;
+    if (profile.dailyPlan.date !== getLocalDateString()) return;
     saveUnifiedPlan(profile.dailyPlan, {
       goals: profile.goals,
       coachMessage: profile.coachMessage,
@@ -184,6 +187,7 @@ export default function Home() {
 
     rolloverCheckedDateRef.current = todayDate;
     const prevSnapshot = candidatePlan;
+    recordDailyProgressSnapshot(prevSnapshot);
 
     // 1. Immediately refresh checkmarks for today across Home, Routine, WelBuddy Scheduler & WelBuddy Tasks
     const {
@@ -203,7 +207,11 @@ export default function Home() {
       goals: profile?.goals || local.goals || [],
       coachMessage: rolloverMsg,
       syncToWelBuddy: true,
+      isNewDayRollover: true,
     });
+    try {
+      localStorage.setItem(WELBUDDY_TASKS_DATE_KEY, todayDate);
+    } catch {}
     if (missedTitles.length > 0) {
       const notice: MissedTasksNotice = {
         date: todayDate,

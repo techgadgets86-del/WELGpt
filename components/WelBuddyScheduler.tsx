@@ -30,10 +30,12 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/AuthContext";
 import {
   classifyPlanTask,
+  getLocalDateString,
   isDefaultWelBuddySchedule,
   planToWelBuddyBlocks,
   readLocalUnifiedPlan,
   toggleUnifiedTaskCompletion,
+  WELBUDDY_SCHEDULE_DATE_KEY,
 } from "@/lib/unifiedPlanSync";
 
 export interface RoutineBlock {
@@ -58,7 +60,7 @@ const DEFAULT_ROUTINE: RoutineBlock[] = [
     title: "Circadian Sunlight & Hydration Anchor",
     category: "circadian",
     description: "Get 10-15 mins of outdoor optic flow to set the master suprachiasmatic circadian clock and release cortisol for daytime alertness.",
-    completed: true,
+    completed: false,
   },
   {
     id: "r2",
@@ -172,9 +174,17 @@ export default function WelBuddyScheduler({
   useEffect(() => {
     let currentBlocks = DEFAULT_ROUTINE;
     const loadSaved = () => {
+      const today = getLocalDateString();
+      const storedDate = localStorage.getItem(WELBUDDY_SCHEDULE_DATE_KEY);
+      const isNewDay = storedDate !== today;
       const saved = localStorage.getItem("welbuddy_routine_schedule");
       const localUnified = readLocalUnifiedPlan();
-      const activeUnifiedPlan = profile?.dailyPlan?.date ? profile.dailyPlan : localUnified.plan;
+      const activeUnifiedPlan =
+        profile?.dailyPlan?.date === today
+          ? profile.dailyPlan
+          : localUnified.plan?.date === today
+          ? localUnified.plan
+          : null;
       let parsed: RoutineBlock[] | null = null;
 
       if (saved) {
@@ -186,20 +196,29 @@ export default function WelBuddyScheduler({
         } catch {}
       }
 
-      // If user has a real Quiz or Home Plan and scheduler is empty or still default baseline, hydrate from it!
-      if (activeUnifiedPlan && (!parsed || isDefaultWelBuddySchedule(parsed))) {
+      // If user has a real Quiz or Home Plan for today and scheduler is empty, stale, or still default baseline, hydrate from it!
+      if (activeUnifiedPlan && (!parsed || isNewDay || isDefaultWelBuddySchedule(parsed))) {
         const converted = planToWelBuddyBlocks(activeUnifiedPlan);
         if (converted.length > 0) {
           currentBlocks = converted;
           setBlocks(converted);
           localStorage.setItem("welbuddy_routine_schedule", JSON.stringify(converted));
+          localStorage.setItem(WELBUDDY_SCHEDULE_DATE_KEY, today);
         }
       } else if (parsed) {
+        if (isNewDay) {
+          parsed = parsed.map((b) => ({ ...b, completed: false }));
+          localStorage.setItem("welbuddy_routine_schedule", JSON.stringify(parsed));
+          localStorage.setItem(WELBUDDY_SCHEDULE_DATE_KEY, today);
+        }
         currentBlocks = parsed;
         setBlocks(parsed);
       } else {
-        setBlocks(DEFAULT_ROUTINE);
-        localStorage.setItem("welbuddy_routine_schedule", JSON.stringify(DEFAULT_ROUTINE));
+        const freshDefaults = DEFAULT_ROUTINE.map((b) => ({ ...b, completed: false }));
+        currentBlocks = freshDefaults;
+        setBlocks(freshDefaults);
+        localStorage.setItem("welbuddy_routine_schedule", JSON.stringify(freshDefaults));
+        localStorage.setItem(WELBUDDY_SCHEDULE_DATE_KEY, today);
       }
 
       // Auto-sync real physical routine exercises to WelBuddy Tasks
@@ -217,13 +236,25 @@ export default function WelBuddyScheduler({
 
     loadSaved();
 
+    const onVis = () => {
+      if (document.visibilityState === "visible") loadSaved();
+    };
+    const midnightTimer = setInterval(loadSaved, 60_000);
+
     // Listen for live routine updates extracted by Co-Pilot AI or unified plan updates
     window.addEventListener("welbuddy_routine_updated", loadSaved);
     window.addEventListener("welgpt_plan_updated", loadSaved);
+    window.addEventListener("welgpt_daily_rollover", loadSaved);
+    window.addEventListener("focus", loadSaved);
+    document.addEventListener("visibilitychange", onVis);
     window.addEventListener("storage", loadSaved);
     return () => {
+      clearInterval(midnightTimer);
       window.removeEventListener("welbuddy_routine_updated", loadSaved);
       window.removeEventListener("welgpt_plan_updated", loadSaved);
+      window.removeEventListener("welgpt_daily_rollover", loadSaved);
+      window.removeEventListener("focus", loadSaved);
+      document.removeEventListener("visibilitychange", onVis);
       window.removeEventListener("storage", loadSaved);
     };
   }, [profile?.dailyPlan]);
@@ -231,6 +262,7 @@ export default function WelBuddyScheduler({
   const saveBlocks = (updated: RoutineBlock[]) => {
     setBlocks(updated);
     localStorage.setItem("welbuddy_routine_schedule", JSON.stringify(updated));
+    localStorage.setItem(WELBUDDY_SCHEDULE_DATE_KEY, getLocalDateString());
   };
 
   const handleToggleBlock = async (id: string) => {

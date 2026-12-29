@@ -11,7 +11,7 @@ import { useEffect } from "react";
 import { AnimatePresence } from "framer-motion";
 import RoutineTracker, { INITIAL_MORNING_TASKS, INITIAL_AFTERNOON_TASKS, INITIAL_EVENING_TASKS, Task } from "@/components/RoutineTracker";
 import { syncAllRoutineExercises } from "@/lib/welbuddyTaskSync";
-import { useUnifiedPlan, getLocalDateString, DAILY_ROLLOVER_EVENT } from "@/lib/unifiedPlanSync";
+import { useUnifiedPlan, getLocalDateString, resetPlanForNewDay, DAILY_ROLLOVER_EVENT } from "@/lib/unifiedPlanSync";
 import Link from "next/link";
 interface SavedRoutine { id: string; title: string; tasks: Task[]; createdAt?: string; }
 
@@ -37,16 +37,64 @@ export default function RoutinePage() {
     return () => window.removeEventListener(DAILY_ROLLOVER_EVENT, onRollover);
   }, []);
 
-  // Sync Daily Routine with the active unified plan (Firestore profile, Quiz result, or local plan)
+  // Sync Daily Routine with the active unified plan (only trusting today's date for checkmarks)
   useEffect(() => {
     if (unifiedPlan) {
+      const today = getLocalDateString();
+      const isStale = Boolean(unifiedPlan.date && unifiedPlan.date !== today);
+      const cleanList = (list: Task[] | undefined, fallback: Task[]) => {
+        const base = list && list.length > 0 ? list : fallback;
+        return isStale ? base.map((t) => ({ ...t, completed: false })) : base;
+      };
       queueMicrotask(() => {
-        setMorning(unifiedPlan.morning && unifiedPlan.morning.length > 0 ? unifiedPlan.morning : INITIAL_MORNING_TASKS);
-        setAfternoon(unifiedPlan.afternoon && unifiedPlan.afternoon.length > 0 ? unifiedPlan.afternoon : INITIAL_AFTERNOON_TASKS);
-        setEvening(unifiedPlan.evening && unifiedPlan.evening.length > 0 ? unifiedPlan.evening : INITIAL_EVENING_TASKS);
+        setMorning(cleanList(unifiedPlan.morning, INITIAL_MORNING_TASKS));
+        setAfternoon(cleanList(unifiedPlan.afternoon, INITIAL_AFTERNOON_TASKS));
+        setEvening(cleanList(unifiedPlan.evening, INITIAL_EVENING_TASKS));
       });
     }
   }, [unifiedPlan]);
+
+  // Wrap task toggles so toggling default tasks materializes today's plan (persists + syncs to Progress + resets tomorrow)
+  const handleToggleRoutineTask = async (taskId: string, completed: boolean) => {
+    const today = getLocalDateString();
+    if (!unifiedPlan) {
+      const mapList = (list: Task[]) =>
+        list.map((t) => (t.id === taskId ? { ...t, completed } : t));
+      const nextMorning = mapList(morning);
+      const nextAfternoon = mapList(afternoon);
+      const nextEvening = mapList(evening);
+      setMorning(nextMorning);
+      setAfternoon(nextAfternoon);
+      setEvening(nextEvening);
+      await applyPlan({
+        date: today,
+        morning: nextMorning,
+        afternoon: nextAfternoon,
+        evening: nextEvening,
+      });
+      return;
+    }
+    await toggleTask(taskId, completed);
+  };
+
+  const handleResetToday = async () => {
+    const today = getLocalDateString();
+    const { plan: fresh } = resetPlanForNewDay(
+      { date: today, morning, afternoon, evening },
+      today
+    );
+    setMorning(fresh.morning);
+    setAfternoon(fresh.afternoon);
+    setEvening(fresh.evening);
+    await applyPlan(fresh);
+    setRolloverBanner("Today's checkmarks cleared — fresh start ready.");
+  };
+
+  const todayFormatted = new Date().toLocaleDateString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
 
   // Persist draft prompt across page navigations
   useEffect(() => {
@@ -174,6 +222,9 @@ export default function RoutinePage() {
             Your unified daily schedule synced with your WelGPT Plan, WelBuddy, Sensei, and Meditation Hub.
           </motion.p>
           <div className="mt-3 flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-gray-200 text-xs font-mono font-semibold">
+              Today · {todayFormatted}
+            </span>
             {source !== "none" ? (
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-teal-500/15 border border-teal-400/30 text-teal-200 text-xs font-semibold">
                 <Sparkles size={12} />
@@ -218,6 +269,14 @@ export default function RoutinePage() {
             <span>My Routines</span>
           </motion.button>
           <motion.button 
+            onClick={handleResetToday}
+            className="flex-1 sm:flex-initial justify-center flex items-center gap-2 px-3.5 sm:px-5 py-2 sm:py-2.5 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 text-xs sm:text-sm transition-colors touch-manipulation"
+            title="Clear today's checkmarks"
+          >
+            <RefreshCw size={14} />
+            <span>Reset Today</span>
+          </motion.button>
+          <motion.button 
             onClick={handleOptimize}
             disabled={isOptimizing}
             className="flex-1 sm:flex-initial justify-center flex items-center gap-2 px-3.5 sm:px-5 py-2 sm:py-2.5 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-white text-xs sm:text-sm transition-colors disabled:opacity-50 touch-manipulation"
@@ -256,7 +315,7 @@ export default function RoutinePage() {
           customTasks={custom}
           customTitle={currentCustomTitle}
           onGenerateCustom={() => setShowCustomModal(true)}
-          onToggleTask={toggleTask}
+          onToggleTask={handleToggleRoutineTask}
         />
       </motion.div>
 
