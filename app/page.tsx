@@ -30,6 +30,7 @@ import {
   dismissMissedTasksNotice,
   getMissedScheduledTasksToday,
   PLAN_UPDATED_EVENT,
+  ACTIVE_GOALS_KEY,
   recordDailyProgressSnapshot,
   WELBUDDY_TASKS_DATE_KEY,
   type MissedTasksNotice,
@@ -122,6 +123,7 @@ export default function Home() {
       }
       queueMicrotask(() => {
         setQuizResult(built);
+        setSelectedGoals(built.goals);
         setHasPlan(true);
       });
       return;
@@ -408,6 +410,7 @@ export default function Home() {
           preferences: { ...profile?.preferences, feeling, obstacle, timeCommitment, dayType, fitnessLevel },
           recentActivity: ["Generated AI Wellness Plan", ...(profile?.recentActivity || [])].slice(0, 10),
           dailyPlan: newPlan,
+          goals: selectedGoals,
           coachMessage: generatedPlanPreview.coachMessage
         });
       }
@@ -434,13 +437,17 @@ export default function Home() {
       newGoals = [...selectedGoals, goal];
     }
     setSelectedGoals(newGoals);
+    try {
+      localStorage.setItem(ACTIVE_GOALS_KEY, JSON.stringify(newGoals));
+      window.dispatchEvent(new CustomEvent(PLAN_UPDATED_EVENT));
+    } catch {}
     // Auto-save to backend
     if (user) {
       updateUserData({ goals: newGoals });
     }
   };
 
-  const goals = ["Better Sleep", "Less Stress", "Better Fitness", "Posture", "Nutrition", "Focus", "Better Habits"];
+  const goals = ["Better Sleep", "Less Stress", "Better Fitness", "Posture", "Nutrition", "Focus", "Dopamine Detox", "Better Habits"];
 
   
   // Dynamic Greeting Logic (hydration-safe)

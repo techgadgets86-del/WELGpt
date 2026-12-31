@@ -8,7 +8,7 @@ import {
   type QuizRoutineResult,
 } from "./quizRoutineBuilder";
 import {
-  syncAllRoutineExercises,
+  syncPlanToWelBuddyTasks,
   syncRoutineCompletionToWelBuddy,
   resetRoutineSyncedTasksCompletion,
 } from "./welbuddyTaskSync";
@@ -784,7 +784,8 @@ export function saveUnifiedPlan(
                 (b: WelBuddyScheduleBlock) =>
                   !planIds.has(b.id) &&
                   !DEFAULT_WELBUDDY_IDS.has(b.id) &&
-                  !b.id.startsWith("quiz-")
+                  !b.id.startsWith("quiz-") &&
+                  !/^[mae]\d+$/.test(b.id)
               );
             }
           }
@@ -797,8 +798,13 @@ export function saveUnifiedPlan(
       localStorage.setItem(WELBUDDY_SCHEDULE_KEY, JSON.stringify(mergedBlocks));
       localStorage.setItem(WELBUDDY_SCHEDULE_DATE_KEY, normalizedPlan.date);
 
-      // Sync only real exercises from the user's active plan (not hardcoded defaults)
-      syncAllRoutineExercises({ dailyPlan: normalizedPlan, skipDefaults: true });
+      // Sync ALL tasks from the user's personalized active plan into WelBuddy Tasks
+      // (sweeping legacy generic defaults and stale quiz tasks while keeping custom user tasks)
+      syncPlanToWelBuddyTasks(normalizedPlan, {
+        goals: opts?.goals || readLocalUnifiedPlan().goals,
+        replaceStalePlanTasks: true,
+      });
+      localStorage.setItem(WELBUDDY_TASKS_DATE_KEY, normalizedPlan.date);
     }
   } catch (err) {
     console.warn("[unifiedPlanSync] saveUnifiedPlan warning:", err);
@@ -915,8 +921,8 @@ export function deriveFocusTheme(
   }
 
   const g = goals.map((x) => x.toLowerCase()).join(" ");
+  if (/dopamine\s*detox|detox|screen|scroll/.test(g)) return "detox";
   if (/sleep|stress|calm|recover/.test(g)) return "sleep";
-  if (/detox|screen|scroll/.test(g)) return "detox";
   if (/fitness|posture|nutrition|energy|health/.test(g)) return "energy";
   if (/habit|consistency|routine/.test(g)) return "habits";
 

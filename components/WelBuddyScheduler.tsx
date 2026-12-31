@@ -1,42 +1,25 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { 
-  Calendar, 
-  Clock, 
-  Sun, 
-  Zap, 
-  Brain, 
-  Check, 
-  Sparkles, 
-  Download, 
-  Copy, 
+import {
+  Check,
+  Sparkles,
+  Download,
   ArrowRight,
-  Moon,
-  Coffee,
   RotateCcw,
-  ShieldCheck,
-  Activity,
-  Dumbbell,
-  Bell
+  Bell,
 } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
-import { 
-  syncAllRoutineExercises, 
-  syncExerciseToWelBuddyTasks, 
-  isExerciseTask 
-} from "@/lib/welbuddyTaskSync";
+import { motion } from "framer-motion";
 import { useRouter } from "next/navigation";
-import { useAuth } from "@/lib/AuthContext";
 import {
   classifyPlanTask,
   getLocalDateString,
   isDefaultWelBuddySchedule,
   planToWelBuddyBlocks,
-  readLocalUnifiedPlan,
-  toggleUnifiedTaskCompletion,
+  useUnifiedPlan,
   WELBUDDY_SCHEDULE_DATE_KEY,
 } from "@/lib/unifiedPlanSync";
+import { buildRoutineFromQuiz, QUIZ_GOAL_OPTIONS } from "@/lib/quizRoutineBuilder";
 
 export interface RoutineBlock {
   id: string;
@@ -50,6 +33,12 @@ export interface RoutineBlock {
   completed: boolean;
 }
 
+const DEFAULT_WELBUDDY_ID_SET = new Set(["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8"]);
+
+function getGoalIcon(goalId: string): string {
+  return QUIZ_GOAL_OPTIONS.find((g) => g.id === goalId)?.icon || "✨";
+}
+
 const DEFAULT_ROUTINE: RoutineBlock[] = [
   {
     id: "r1",
@@ -59,7 +48,8 @@ const DEFAULT_ROUTINE: RoutineBlock[] = [
     durationMinutes: 20,
     title: "Circadian Sunlight & Hydration Anchor",
     category: "circadian",
-    description: "Get 10-15 mins of outdoor optic flow to set the master suprachiasmatic circadian clock and release cortisol for daytime alertness.",
+    description:
+      "Get 10-15 mins of outdoor optic flow to set the master suprachiasmatic circadian clock and release cortisol for daytime alertness.",
     completed: false,
   },
   {
@@ -68,9 +58,10 @@ const DEFAULT_ROUTINE: RoutineBlock[] = [
     startHour: 8,
     startMinute: 30,
     durationMinutes: 90,
-    title: "90m Ultradian Flow Sprint #1 (Eat The Frog)",
+    title: "90m Ultradian Flow Sprint #1",
     category: "deep_work",
-    description: "Single highest-leverage business output. All phone notifications blocked, full-screen document/code, high dopamine engagement.",
+    description:
+      "Single highest-leverage priority. All phone notifications blocked, single-tab focus, calm dopamine engagement.",
     completed: false,
   },
   {
@@ -81,7 +72,8 @@ const DEFAULT_ROUTINE: RoutineBlock[] = [
     durationMinutes: 45,
     title: "Metabolic Refueling & Post-Meal Micro-Walk",
     category: "nutrition",
-    description: "High protein, low-glycemic lunch followed by a 10-minute walk to blunt glucose spikes and avoid afternoon cognitive slump.",
+    description:
+      "High protein, low-glycemic lunch followed by a 10-minute walk to blunt glucose spikes and avoid afternoon cognitive slump.",
     completed: false,
   },
   {
@@ -92,7 +84,8 @@ const DEFAULT_ROUTINE: RoutineBlock[] = [
     durationMinutes: 15,
     title: "10m Dopamine NSDR Reboot (Non-Sleep Deep Rest)",
     category: "recovery",
-    description: "Restore basal striatal dopamine levels and reset autonomic nervous system to reverse afternoon brain fog without caffeine crash.",
+    description:
+      "Restore basal striatal dopamine levels and reset autonomic nervous system to reverse afternoon brain fog without caffeine crash.",
     completed: false,
   },
   {
@@ -100,10 +93,11 @@ const DEFAULT_ROUTINE: RoutineBlock[] = [
     time: "03:30 PM",
     startHour: 15,
     startMinute: 30,
-    durationMinutes: 90,
-    title: "90m Tactical Sprint #2 (Client & Team Velocity)",
+    durationMinutes: 60,
+    title: "60m Focused Execution Block #2",
     category: "deep_work",
-    description: "High-speed tactical execution, client proposals, strategic communications, and team alignments.",
+    description:
+      "Complete your second priority deliverable with distractions turned off before transitioning to evening recovery.",
     completed: false,
   },
   {
@@ -114,7 +108,8 @@ const DEFAULT_ROUTINE: RoutineBlock[] = [
     durationMinutes: 30,
     title: "Somatic Vagus Reset & Physical Decompression",
     category: "recovery",
-    description: "Spinal decompression, dead hangs, slow diaphragmatic nasal breathing, and physical boundary shift away from business work.",
+    description:
+      "Spinal decompression, slow diaphragmatic nasal breathing, and physical boundary shift away from screens.",
     completed: false,
   },
   {
@@ -125,7 +120,8 @@ const DEFAULT_ROUTINE: RoutineBlock[] = [
     durationMinutes: 45,
     title: "Digital Sunset & Melatonin Architecture",
     category: "circadian",
-    description: "Dim overhead lights, switch devices to red tint or night mode, warm shower to trigger thermoregulatory cooling for sleep initiation.",
+    description:
+      "Dim overhead lights, switch devices to night shift, and warm shower to trigger cooling for sleep initiation.",
     completed: false,
   },
   {
@@ -136,7 +132,8 @@ const DEFAULT_ROUTINE: RoutineBlock[] = [
     durationMinutes: 480,
     title: "Restorative Deep Sleep Chamber (8 Hours)",
     category: "sleep",
-    description: "Cool room (65-68°F), total blackout, allowing glymphatic clearance of metabolic waste and cellular memory consolidation.",
+    description:
+      "Cool room (65-68°F), total blackout, allowing glymphatic clearance of metabolic waste and memory consolidation.",
     completed: false,
   },
 ];
@@ -144,7 +141,9 @@ const DEFAULT_ROUTINE: RoutineBlock[] = [
 function playTone(freq = 480, duration = 0.06) {
   if (typeof window === "undefined") return;
   try {
-    const AudioContext = window.AudioContext || (window as unknown as { webkitAudioContext: typeof window.AudioContext }).webkitAudioContext;
+    const AudioContext =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof window.AudioContext }).webkitAudioContext;
     if (!AudioContext) return;
     const ctx = new AudioContext();
     const osc = ctx.createOscillator();
@@ -157,7 +156,7 @@ function playTone(freq = 480, duration = 0.06) {
     gain.connect(ctx.destination);
     osc.start();
     osc.stop(ctx.currentTime + duration);
-  } catch (e) {}
+  } catch {}
 }
 
 export default function WelBuddyScheduler({
@@ -166,27 +165,21 @@ export default function WelBuddyScheduler({
   onOptimizeInChat?: (prompt: string) => void;
 }) {
   const router = useRouter();
-  const { profile, updateUserData } = useAuth();
+  const { plan, goals, quizResult, focusThemeLabel, source, toggleTask, applyPlan, hydrated } =
+    useUnifiedPlan();
   const [blocks, setBlocks] = useState<RoutineBlock[]>([]);
   const [copiedCalendar, setCopiedCalendar] = useState(false);
-  const [isOptimizing, setIsOptimizing] = useState(false);
 
   useEffect(() => {
-    let currentBlocks = DEFAULT_ROUTINE;
+    if (!hydrated) return;
+
     const loadSaved = () => {
       const today = getLocalDateString();
       const storedDate = localStorage.getItem(WELBUDDY_SCHEDULE_DATE_KEY);
       const isNewDay = storedDate !== today;
       const saved = localStorage.getItem("welbuddy_routine_schedule");
-      const localUnified = readLocalUnifiedPlan();
-      const activeUnifiedPlan =
-        profile?.dailyPlan?.date === today
-          ? profile.dailyPlan
-          : localUnified.plan?.date === today
-          ? localUnified.plan
-          : null;
-      let parsed: RoutineBlock[] | null = null;
 
+      let parsed: RoutineBlock[] | null = null;
       if (saved) {
         try {
           const maybe = JSON.parse(saved);
@@ -196,42 +189,55 @@ export default function WelBuddyScheduler({
         } catch {}
       }
 
-      // If user has a real Quiz or Home Plan for today and scheduler is empty, stale, or still default baseline, hydrate from it!
-      if (activeUnifiedPlan && (!parsed || isNewDay || isDefaultWelBuddySchedule(parsed))) {
-        const converted = planToWelBuddyBlocks(activeUnifiedPlan);
-        if (converted.length > 0) {
-          currentBlocks = converted;
-          setBlocks(converted);
-          localStorage.setItem("welbuddy_routine_schedule", JSON.stringify(converted));
-          localStorage.setItem(WELBUDDY_SCHEDULE_DATE_KEY, today);
-        }
-      } else if (parsed) {
+      // When a personalized Quiz/Home plan exists, ALWAYS mirror it accurately (preserving genuinely custom blocks)
+      if (plan && (plan.morning?.length || plan.afternoon?.length || plan.evening?.length)) {
+        const planForToday =
+          plan.date && plan.date !== today
+            ? {
+                ...plan,
+                date: today,
+                morning: (plan.morning || []).map((t) => ({ ...t, completed: false })),
+                afternoon: (plan.afternoon || []).map((t) => ({ ...t, completed: false })),
+                evening: (plan.evening || []).map((t) => ({ ...t, completed: false })),
+              }
+            : plan;
+
+        const converted = planToWelBuddyBlocks(planForToday);
+        const planIds = new Set(converted.map((b) => b.id));
+
+        const preservedCustom =
+          !isNewDay && parsed && !isDefaultWelBuddySchedule(parsed)
+            ? parsed.filter(
+                (b) =>
+                  !planIds.has(b.id) &&
+                  !DEFAULT_WELBUDDY_ID_SET.has(b.id) &&
+                  !b.id.startsWith("quiz-") &&
+                  !/^[mae]\d+$/.test(b.id)
+              )
+            : [];
+
+        const merged = [...converted, ...preservedCustom].sort(
+          (a, b) => a.startHour * 60 + a.startMinute - (b.startHour * 60 + b.startMinute)
+        );
+        setBlocks(merged);
+        localStorage.setItem("welbuddy_routine_schedule", JSON.stringify(merged));
+        localStorage.setItem(WELBUDDY_SCHEDULE_DATE_KEY, today);
+        return;
+      }
+
+      if (parsed) {
         if (isNewDay) {
           parsed = parsed.map((b) => ({ ...b, completed: false }));
           localStorage.setItem("welbuddy_routine_schedule", JSON.stringify(parsed));
           localStorage.setItem(WELBUDDY_SCHEDULE_DATE_KEY, today);
         }
-        currentBlocks = parsed;
         setBlocks(parsed);
       } else {
         const freshDefaults = DEFAULT_ROUTINE.map((b) => ({ ...b, completed: false }));
-        currentBlocks = freshDefaults;
         setBlocks(freshDefaults);
         localStorage.setItem("welbuddy_routine_schedule", JSON.stringify(freshDefaults));
         localStorage.setItem(WELBUDDY_SCHEDULE_DATE_KEY, today);
       }
-
-      // Auto-sync real physical routine exercises to WelBuddy Tasks
-      syncAllRoutineExercises({
-        routineTasks: currentBlocks.map((b: RoutineBlock) => ({
-          id: b.id,
-          time: b.time,
-          title: b.title,
-          desc: b.description,
-          durationMinutes: b.durationMinutes,
-        })),
-        skipDefaults: Boolean(activeUnifiedPlan),
-      });
     };
 
     loadSaved();
@@ -241,7 +247,6 @@ export default function WelBuddyScheduler({
     };
     const midnightTimer = setInterval(loadSaved, 60_000);
 
-    // Listen for live routine updates extracted by Co-Pilot AI or unified plan updates
     window.addEventListener("welbuddy_routine_updated", loadSaved);
     window.addEventListener("welgpt_plan_updated", loadSaved);
     window.addEventListener("welgpt_daily_rollover", loadSaved);
@@ -257,7 +262,7 @@ export default function WelBuddyScheduler({
       document.removeEventListener("visibilitychange", onVis);
       window.removeEventListener("storage", loadSaved);
     };
-  }, [profile?.dailyPlan]);
+  }, [hydrated, plan]);
 
   const saveBlocks = (updated: RoutineBlock[]) => {
     setBlocks(updated);
@@ -270,19 +275,31 @@ export default function WelBuddyScheduler({
     const updated = blocks.map((b) => {
       if (b.id === id) {
         nextCompleted = !b.completed;
-        if (nextCompleted) playTone(640, 0.08);
-        else playTone(360, 0.06);
+        playTone(nextCompleted ? 640 : 360, nextCompleted ? 0.08 : 0.06);
         return { ...b, completed: nextCompleted };
       }
       return b;
     });
     saveBlocks(updated);
-    await toggleUnifiedTaskCompletion(id, nextCompleted, { profile, updateUserData });
+    await toggleTask(id, nextCompleted);
   };
 
-  const handleResetSchedule = () => {
-    if (window.confirm("Reset your routine schedule to standard science-backed baseline?")) {
-      saveBlocks(DEFAULT_ROUTINE);
+  const handleResetSchedule = async () => {
+    if (quizResult?.summary) {
+      if (window.confirm("Reset your schedule to your personalized Quiz protocol?")) {
+        const rebuilt = buildRoutineFromQuiz(quizResult.summary);
+        await applyPlan(rebuilt.dailyPlan, {
+          goals: rebuilt.goals,
+          coachMessage: rebuilt.coachMessage,
+          quizResult: rebuilt,
+        });
+        playTone(460, 0.1);
+      }
+      return;
+    }
+
+    if (window.confirm("Reset your routine schedule to the science-backed baseline?")) {
+      saveBlocks(DEFAULT_ROUTINE.map((b) => ({ ...b, completed: false })));
       playTone(400, 0.1);
     }
   };
@@ -296,7 +313,8 @@ export default function WelBuddyScheduler({
     const day = String(now.getDate()).padStart(2, "0");
     const dateStr = `${year}${month}${day}`;
 
-    let icsContent = "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//WelGPT//WelBuddy Schedule//EN\nCALSCALE:GREGORIAN\nMETHOD:PUBLISH\n";
+    let icsContent =
+      "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//WelGPT//WelBuddy Schedule//EN\nCALSCALE:GREGORIAN\nMETHOD:PUBLISH\n";
 
     blocks.forEach((b) => {
       const startH = String(b.startHour).padStart(2, "0");
@@ -305,7 +323,10 @@ export default function WelBuddyScheduler({
       const endH = String(Math.floor(endTotalM / 60) % 24).padStart(2, "0");
       const endM = String(endTotalM % 60).padStart(2, "0");
 
-      icsContent += `BEGIN:VEVENT\nSUMMARY:WelBuddy: ${b.title}\nDESCRIPTION:${b.description.replace(/\n/g, " ")}\nDTSTART:${dateStr}T${startH}${startM}00\nDTEND:${dateStr}T${endH}${endM}00\nSTATUS:CONFIRMED\nEND:VEVENT\n`;
+      icsContent += `BEGIN:VEVENT\nSUMMARY:WelBuddy: ${b.title}\nDESCRIPTION:${b.description.replace(
+        /\n/g,
+        " "
+      )}\nDTSTART:${dateStr}T${startH}${startM}00\nDTEND:${dateStr}T${endH}${endM}00\nSTATUS:CONFIRMED\nEND:VEVENT\n`;
     });
 
     icsContent += "END:VCALENDAR";
@@ -325,12 +346,16 @@ export default function WelBuddyScheduler({
 
   const handleTriggerOptimize = () => {
     if (onOptimizeInChat) {
-      onOptimizeInChat("WelBuddy, review and optimize my daily circadian routine schedule for tomorrow. Focus on maximizing morning cognitive output and eliminating afternoon energy crashes.");
+      const goalCtx = goals.length > 0 ? ` aligned with my goals: ${goals.join(", ")}` : "";
+      onOptimizeInChat(
+        `WelBuddy, review and optimize my daily circadian routine schedule${goalCtx}. Focus on maximizing my clarity and eliminating energy crashes.`
+      );
     }
   };
 
   const completedCount = blocks.filter((b) => b.completed).length;
   const progressPercent = blocks.length > 0 ? Math.round((completedCount / blocks.length) * 100) : 0;
+  const hasPersonalizedPlan = source !== "none" && Boolean(plan);
 
   return (
     <div className="h-full w-full max-w-4xl mx-auto px-1 sm:px-2 py-2 sm:py-3 overflow-y-auto overflow-x-hidden no-scrollbar pb-20 sm:pb-10">
@@ -342,21 +367,51 @@ export default function WelBuddyScheduler({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2 mb-1">
               <span className="px-2.5 py-0.5 rounded-full bg-teal-500/20 border border-teal-500/30 text-teal-300 font-mono text-[10px] font-bold uppercase tracking-wider">
-                WelBuddy Circadian Scheduler
+                {hasPersonalizedPlan ? "Goal-Calibrated Routine" : "WelBuddy Circadian Scheduler"}
               </span>
               <span className="text-gray-400 text-xs">
                 &bull; {completedCount}/{blocks.length} Completed
               </span>
             </div>
             <h2 className="text-lg sm:text-2xl font-black text-white tracking-tight leading-tight">
-              Circadian &amp; Executive Timeblocking
+              {hasPersonalizedPlan
+                ? quizResult?.personaTitle || focusThemeLabel
+                : "Personalized Circadian Timeblocking"}
             </h2>
             <p className="text-gray-400 text-xs sm:text-sm mt-1 leading-relaxed">
-              Synchronizing 90-minute ultradian business flow with biological circadian anchors.
+              {hasPersonalizedPlan
+                ? quizResult?.coachMessage ||
+                  `Tailored to your goals${goals.length ? `: ${goals.join(" · ")}` : ""}.`
+                : "Daily blocks synchronized to your energy rhythm, deep focus windows, and recovery."}
             </p>
+
+            {/* Goal Pills */}
+            {goals.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
+                {goals.map((g) => (
+                  <span
+                    key={g}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-teal-500/15 border border-teal-400/30 text-teal-200 text-[10px] font-bold"
+                  >
+                    <span>{getGoalIcon(g)}</span>
+                    <span>{g}</span>
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
 
-          <div className="grid grid-cols-2 sm:flex sm:flex-nowrap items-center gap-2 w-full sm:w-auto shrink-0">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center justify-end gap-2 w-full sm:w-auto shrink-0">
+            <button
+              type="button"
+              onClick={() => router.push("/quiz")}
+              className="justify-center px-3 py-2 rounded-xl bg-white/5 hover:bg-violet-500/20 border border-white/10 hover:border-violet-400/40 text-violet-200 hover:text-white font-bold text-xs flex items-center gap-1.5 transition-all shadow-sm touch-manipulation min-h-[40px]"
+              title="Retake Quiz to customize your routine and goals"
+            >
+              <Sparkles size={13} className="shrink-0" />
+              <span className="truncate">{hasPersonalizedPlan ? "Retake Quiz" : "Personalize"}</span>
+            </button>
+
             <button
               type="button"
               onClick={() => {
@@ -377,8 +432,26 @@ export default function WelBuddyScheduler({
               className="justify-center px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white font-bold text-xs flex items-center gap-1.5 transition-all shadow-sm touch-manipulation min-h-[40px]"
               title="Download standard .ics file for Apple Calendar, Google Calendar, or Outlook"
             >
-              {copiedCalendar ? <Check size={14} className="text-teal-400 shrink-0" /> : <Download size={14} className="shrink-0" />}
+              {copiedCalendar ? (
+                <Check size={14} className="text-teal-400 shrink-0" />
+              ) : (
+                <Download size={14} className="shrink-0" />
+              )}
               <span className="truncate">{copiedCalendar ? "Exported!" : "Export .ics"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleResetSchedule}
+              className="justify-center px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 hover:text-white font-bold text-xs flex items-center gap-1.5 transition-all shadow-sm touch-manipulation min-h-[40px]"
+              title={
+                quizResult?.summary
+                  ? "Reset schedule to your personalized Quiz protocol"
+                  : "Reset schedule to baseline"
+              }
+            >
+              <RotateCcw size={13} className="shrink-0" />
+              <span className="truncate">Reset</span>
             </button>
 
             {onOptimizeInChat && (
@@ -426,7 +499,7 @@ export default function WelBuddyScheduler({
               }`}
             >
               <div className="flex items-start gap-3 min-w-0">
-                {/* Time Indicator & Checkbox */}
+                {/* Checkbox */}
                 <button
                   type="button"
                   onClick={() => handleToggleBlock(b.id)}
@@ -469,9 +542,9 @@ export default function WelBuddyScheduler({
                       {b.category === "sleep" && "🌙 Sleep Chamber"}
                     </span>
 
-                    {isExerciseTask(b.title, b.description) && (
+                    {hasPersonalizedPlan && (
                       <span className="px-2 py-0.5 rounded-md text-[10px] font-bold font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 inline-flex items-center gap-1">
-                        🏋️ Synced Task
+                        ✓ Synced to Tasks
                       </span>
                     )}
 
@@ -492,20 +565,26 @@ export default function WelBuddyScheduler({
                     {b.description}
                   </p>
 
-                  {!b.completed && (() => {
-                    const hub = classifyPlanTask({ id: b.id, time: b.time, title: b.title, desc: b.description });
-                    if (hub.hub === "welbuddy") return null;
-                    return (
-                      <button
-                        type="button"
-                        onClick={() => router.push(hub.href)}
-                        className="mt-2.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/5 hover:bg-teal-500/20 border border-white/10 hover:border-teal-400/40 text-[11px] font-semibold text-teal-200 transition-colors"
-                      >
-                        <span>{hub.label}</span>
-                        <ArrowRight size={11} />
-                      </button>
-                    );
-                  })()}
+                  {!b.completed &&
+                    (() => {
+                      const hub = classifyPlanTask({
+                        id: b.id,
+                        time: b.time,
+                        title: b.title,
+                        desc: b.description,
+                      });
+                      if (hub.hub === "welbuddy") return null;
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => router.push(hub.href)}
+                          className="mt-2.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/5 hover:bg-teal-500/20 border border-white/10 hover:border-teal-400/40 text-[11px] font-semibold text-teal-200 transition-colors"
+                        >
+                          <span>{hub.label}</span>
+                          <ArrowRight size={11} />
+                        </button>
+                      );
+                    })()}
                 </div>
               </div>
             </motion.div>

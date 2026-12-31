@@ -27,7 +27,10 @@ import { useRouter } from "next/navigation";
 import {
   buildRoutineFromQuiz,
   QUIZ_COMPLETED_KEY,
+  QUIZ_GOAL_OPTIONS,
   QUIZ_RESULT_KEY,
+  SCHEDULE_STYLE_OPTIONS,
+  type ScheduleStyle,
 } from "@/lib/quizRoutineBuilder";
 import { useAuth } from "@/lib/AuthContext";
 import { saveUnifiedPlan } from "@/lib/unifiedPlanSync";
@@ -174,6 +177,9 @@ export default function AppQuizPage() {
   const [currentStep, setCurrentStep] = useState(0);
   const [answers, setAnswers] = useState<Record<number, number>>({});
   const [selectedOptionIndex, setSelectedOptionIndex] = useState<Record<number, number>>({});
+  const [showGoalStep, setShowGoalStep] = useState(false);
+  const [selectedGoals, setSelectedGoals] = useState<string[]>(["Focus", "Better Habits"]);
+  const [scheduleStyle, setScheduleStyle] = useState<ScheduleStyle>("standard");
   const [isProcessing, setIsProcessing] = useState(false);
   const [processingStage, setProcessingStage] = useState(0);
   const [showResult, setShowResult] = useState(false);
@@ -205,6 +211,8 @@ export default function AppQuizPage() {
 
   const qWeightsArray = useMemo(() => QUESTIONS.map((q) => answers[q.id] || 2), [answers]);
   const qWeights = qWeightsArray.join(",");
+  const qOptsArray = useMemo(() => QUESTIONS.map((q) => selectedOptionIndex[q.id] ?? 0), [selectedOptionIndex]);
+  const qOpts = qOptsArray.join(",");
   const goalIdx = selectedOptionIndex[9] ?? 0;
 
   const builtRoutine = useMemo(
@@ -216,13 +224,28 @@ export default function AppQuizPage() {
         q: qWeightsArray,
         goalIdx,
         auditId,
+        selectedGoals,
+        opts: qOptsArray,
+        scheduleStyle,
       }),
-    [attentionAge, dopamineFragmentationIndex, dailyFocusReclaimHours, qWeightsArray, goalIdx, auditId]
+    [
+      attentionAge,
+      dopamineFragmentationIndex,
+      dailyFocusReclaimHours,
+      qWeightsArray,
+      goalIdx,
+      auditId,
+      selectedGoals,
+      qOptsArray,
+      scheduleStyle,
+    ]
   );
 
   const homeRoutineUrl = `/?quiz=done&age=${attentionAge}&frag=${dopamineFragmentationIndex}&reclaim=${dailyFocusReclaimHours}&q=${encodeURIComponent(
     qWeights
-  )}&goal=${goalIdx}&auditId=${encodeURIComponent(auditId)}${
+  )}&goal=${goalIdx}&goals=${encodeURIComponent(selectedGoals.join(","))}&opts=${encodeURIComponent(
+    qOpts
+  )}&sched=${encodeURIComponent(scheduleStyle)}&auditId=${encodeURIComponent(auditId)}${
     refCode ? `&ref=${encodeURIComponent(refCode)}` : ""
   }`;
 
@@ -425,12 +448,13 @@ export default function AppQuizPage() {
           </div>
         </div>
         <h2>Your Personalized Daily Protocol</h2>
-        ${renderRow(builtRoutine.dailyPlan.morning[0])}
-        ${renderRow(builtRoutine.dailyPlan.morning[1])}
-        ${renderRow(builtRoutine.dailyPlan.afternoon[0])}
-        ${renderRow(builtRoutine.dailyPlan.afternoon[1])}
-        ${renderRow(builtRoutine.dailyPlan.evening[0])}
-        ${renderRow(builtRoutine.dailyPlan.evening[1])}
+        ${[
+          ...builtRoutine.dailyPlan.morning,
+          ...builtRoutine.dailyPlan.afternoon,
+          ...builtRoutine.dailyPlan.evening,
+        ]
+          .map(renderRow)
+          .join("")}
         <div class="footer">
           <p>© ${new Date().getFullYear()} WelGPT Applied Cognitive Ergonomics · Verified Clinical Protocol</p>
         </div>
@@ -444,10 +468,54 @@ export default function AppQuizPage() {
     }, 500);
   };
 
+  const getSuggestedGoalsForQ9 = (optionIndex: number, currentAnswers: Record<number, number>): string[] => {
+    const suggested = new Set<string>();
+    if (optionIndex === 0) suggested.add("Focus");
+    else if (optionIndex === 1) suggested.add("Dopamine Detox");
+    else if (optionIndex === 2) suggested.add("Better Habits");
+    else {
+      suggested.add("Better Fitness");
+      suggested.add("Nutrition");
+    }
+
+    if ((currentAnswers[1] ?? 0) >= 3) suggested.add("Dopamine Detox");
+    if ((currentAnswers[6] ?? 0) >= 3) suggested.add("Better Sleep");
+    if ((currentAnswers[4] ?? 0) >= 3) suggested.add("Less Stress");
+    if ((currentAnswers[7] ?? 0) >= 3) suggested.add("Nutrition");
+    if (suggested.size < 2) suggested.add("Better Habits");
+    return Array.from(suggested).slice(0, 4);
+  };
+
+  const handleToggleGoal = (goalId: string) => {
+    setSelectedGoals((prev) => {
+      if (prev.includes(goalId)) {
+        return prev.length > 1 ? prev.filter((g) => g !== goalId) : prev;
+      }
+      if (prev.length >= 4) {
+        return [...prev.slice(1), goalId];
+      }
+      return [...prev, goalId];
+    });
+  };
+
   const handleSelectOption = (questionId: number, weight: number, optionIndex: number) => {
     const updated = { ...answers, [questionId]: weight };
     setAnswers(updated);
     setSelectedOptionIndex((prev) => ({ ...prev, [questionId]: optionIndex }));
+
+    if (questionId === 9) {
+      // Smart-prefill goals & wake rhythm right before the interactive Goal Focus step
+      setSelectedGoals(getSuggestedGoalsForQ9(optionIndex, updated));
+      if ((updated[2] ?? 2) === 1 && (updated[6] ?? 2) <= 2) {
+        setScheduleStyle("early");
+      } else if ((updated[2] ?? 2) >= 3 && (updated[6] ?? 2) >= 4) {
+        setScheduleStyle("late");
+      } else {
+        setScheduleStyle("standard");
+      }
+      setShowGoalStep(true);
+      return;
+    }
 
     if (currentStep < QUESTIONS.length - 1) {
       setCurrentStep(currentStep + 1);
@@ -458,6 +526,15 @@ export default function AppQuizPage() {
   };
 
   const handleBack = () => {
+    if (showGoalStep) {
+      setShowGoalStep(false);
+      setCurrentStep(8); // Return to Q9
+      return;
+    }
+    if (currentStep === 9) {
+      setShowGoalStep(true);
+      return;
+    }
     if (currentStep > 0) {
       setCurrentStep(currentStep - 1);
     }
@@ -489,7 +566,9 @@ export default function AppQuizPage() {
   };
 
   const currentQ = QUESTIONS[currentStep];
-  const progressPercent = Math.round(((currentStep + 1) / QUESTIONS.length) * 100);
+  const totalDisplaySteps = QUESTIONS.length + 1;
+  const displayStepNumber = showGoalStep ? 10 : currentStep === 9 ? 11 : currentStep + 1;
+  const progressPercent = Math.round((displayStepNumber / totalDisplaySteps) * 100);
 
   const handleCopyScorecard = () => {
     const text = `🧠 My Attention & Dopamine Diagnostic Audit (WelGPT):
@@ -617,7 +696,7 @@ Take the free 2-minute diagnostic audit: https://app.welgpt.space/quiz`;
       {/* Main Content Area */}
       <main className="relative z-10 w-full max-w-2xl mx-auto px-4 sm:px-6 py-6 sm:py-8 flex-1 flex flex-col justify-center">
         {/* VIEW 1: QUESTIONS FLOW */}
-        {!isProcessing && !showResult && (
+        {!isProcessing && !showResult && !showGoalStep && (
           <motion.div
             key={currentStep}
             initial={{ opacity: 0, y: 15 }}
@@ -631,13 +710,13 @@ Take the free 2-minute diagnostic audit: https://app.welgpt.space/quiz`;
               <div className="flex items-center justify-between text-xs text-slate-400 mb-2 font-mono">
                 <span className="uppercase tracking-wider text-indigo-400 font-bold">{currentQ.category}</span>
                 <span>
-                  Question {currentStep + 1} of {QUESTIONS.length} ({progressPercent}%)
+                  Step {displayStepNumber} of {totalDisplaySteps} ({progressPercent}%)
                 </span>
               </div>
               <div className="w-full h-2 rounded-full bg-slate-900 border border-slate-800 overflow-hidden">
                 <motion.div
                   className="h-full rounded-full bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500"
-                  initial={{ width: `${(currentStep / QUESTIONS.length) * 100}%` }}
+                  initial={{ width: `${((displayStepNumber - 1) / totalDisplaySteps) * 100}%` }}
                   animate={{ width: `${progressPercent}%` }}
                   transition={{ duration: 0.4 }}
                 />
@@ -686,6 +765,135 @@ Take the free 2-minute diagnostic audit: https://app.welgpt.space/quiz`;
                 </button>
               </div>
             )}
+          </motion.div>
+        )}
+
+        {/* VIEW 1B: INTERACTIVE MULTI-GOAL & WAKE RHYTHM PICKER */}
+        {!isProcessing && !showResult && showGoalStep && (
+          <motion.div
+            key="goal-picker"
+            initial={{ opacity: 0, y: 15 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -15 }}
+            transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+            className="w-full"
+          >
+            {/* Progress Bar */}
+            <div className="mb-6 sm:mb-8">
+              <div className="flex items-center justify-between text-xs text-slate-400 mb-2 font-mono">
+                <span className="uppercase tracking-wider text-teal-400 font-bold">
+                  Personalize Goals &amp; Rhythm
+                </span>
+                <span>
+                  Step {displayStepNumber} of {totalDisplaySteps} ({progressPercent}%)
+                </span>
+              </div>
+              <div className="w-full h-2 rounded-full bg-slate-900 border border-slate-800 overflow-hidden">
+                <motion.div
+                  className="h-full rounded-full bg-gradient-to-r from-indigo-500 via-purple-500 to-teal-400"
+                  initial={{ width: `${((displayStepNumber - 1) / totalDisplaySteps) * 100}%` }}
+                  animate={{ width: `${progressPercent}%` }}
+                  transition={{ duration: 0.4 }}
+                />
+              </div>
+            </div>
+
+            <div className="mb-5">
+              <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white mb-2 leading-snug">
+                Which goals should WelBuddy build your routine &amp; tasks around?
+              </h1>
+              <p className="text-sm text-slate-400 leading-relaxed font-light">
+                Pick 1 to 4 priorities. Every task in your Daily Routine &amp; WelBuddy Tasks will be uniquely generated for your choices.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3 mb-6">
+              {QUIZ_GOAL_OPTIONS.map((goal) => {
+                const isSelected = selectedGoals.includes(goal.id);
+                return (
+                  <button
+                    key={goal.id}
+                    type="button"
+                    onClick={() => handleToggleGoal(goal.id)}
+                    className={`w-full text-left p-3.5 sm:p-4 rounded-2xl border transition-all duration-200 flex items-start gap-3 active:scale-[0.99] ${
+                      isSelected
+                        ? "bg-gradient-to-r from-indigo-600/25 via-violet-600/20 to-teal-500/15 border-teal-400/70 shadow-[0_0_20px_rgba(45,212,191,0.12)]"
+                        : "bg-slate-900/70 border-slate-800/80 hover:border-indigo-500/50 hover:bg-slate-800/60"
+                    }`}
+                  >
+                    <span className="text-xl shrink-0 mt-0.5">{goal.icon}</span>
+                    <div className="flex-1 min-w-0">
+                      <p className={`font-bold text-sm ${isSelected ? "text-white" : "text-slate-100"}`}>
+                        {goal.label}
+                      </p>
+                      <p className="text-xs text-slate-400 mt-0.5 font-light leading-snug">
+                        {goal.desc}
+                      </p>
+                    </div>
+                    <div
+                      className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 mt-0.5 transition-all ${
+                        isSelected
+                          ? "bg-teal-400 border-teal-300 text-slate-950"
+                          : "border-slate-600"
+                      }`}
+                    >
+                      {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Wake-Up Rhythm Selector */}
+            <div className="mb-6 p-4 rounded-2xl bg-slate-900/60 border border-slate-800">
+              <p className="text-xs font-mono uppercase tracking-wider text-indigo-300 font-bold mb-2.5">
+                Preferred Wake-Up Rhythm
+              </p>
+              <div className="grid grid-cols-3 gap-2">
+                {SCHEDULE_STYLE_OPTIONS.map((opt) => {
+                  const active = scheduleStyle === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setScheduleStyle(opt.id)}
+                      className={`p-2.5 rounded-xl border text-center transition-all ${
+                        active
+                          ? "bg-violet-600/30 border-violet-400 text-white"
+                          : "bg-slate-950/60 border-slate-800 text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      <p className="text-xs font-bold leading-tight">{opt.label}</p>
+                      <p className="text-[10px] font-mono text-teal-300 mt-0.5">{opt.wakeTime}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={handleBack}
+                className="inline-flex items-center gap-2 text-xs text-slate-400 hover:text-white transition-colors font-medium"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Previous question</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={selectedGoals.length === 0}
+                onClick={() => {
+                  setShowGoalStep(false);
+                  setCurrentStep(9);
+                }}
+                className="inline-flex items-center gap-2 px-7 py-3.5 rounded-full bg-white hover:bg-slate-100 text-black font-extrabold text-xs uppercase tracking-wider transition-all disabled:opacity-40 shadow-lg hover:scale-[1.02] active:scale-95"
+              >
+                <span>Continue ({selectedGoals.length} selected)</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
           </motion.div>
         )}
 
@@ -760,27 +968,71 @@ Take the free 2-minute diagnostic audit: https://app.welgpt.space/quiz`;
               </span>
 
               <h3 className="text-2xl sm:text-3xl font-extrabold text-white mb-2">
-                Your Personalized Daily Routine Is Ready
+                {builtRoutine.personaTitle || "Your Personalized Daily Routine Is Ready"}
               </h3>
-              <p className="text-sm text-slate-300 max-w-md mx-auto mb-5 font-light">
-                Calibrated to your {attentionAge}-year attention age and {dopamineFragmentationIndex}/100 fragmentation baseline.
+              <p className="text-sm text-slate-300 max-w-md mx-auto mb-3 font-light">
+                Built uniquely for your goals, {attentionAge}-year attention age, and {dopamineFragmentationIndex}/100 fragmentation baseline.
               </p>
 
-              {/* Compact 3-Block Routine Preview */}
-              <div className="max-w-md mx-auto mb-6 p-4 rounded-2xl bg-slate-950/70 border border-indigo-500/25 text-left space-y-2.5 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-violet-300 uppercase tracking-wider shrink-0">☀️ Morning</span>
-                  <span className="text-white font-semibold truncate">{builtRoutine.dailyPlan.morning[0].title}</span>
+              {/* Selected Goal Pills */}
+              <div className="flex flex-wrap items-center justify-center gap-1.5 mb-5">
+                {builtRoutine.goals.map((g) => (
+                  <span
+                    key={g}
+                    className="px-2.5 py-1 rounded-full bg-teal-500/15 border border-teal-400/35 text-teal-200 text-[11px] font-bold"
+                  >
+                    {QUIZ_GOAL_OPTIONS.find((opt) => opt.id === g)?.icon || "✨"} {g}
+                  </span>
+                ))}
+              </div>
+
+              {/* Complete 3-Block Routine Preview */}
+              <div className="max-w-lg mx-auto mb-5 p-4 rounded-2xl bg-slate-950/70 border border-indigo-500/25 text-left space-y-3 text-xs">
+                <div>
+                  <span className="font-bold text-violet-300 uppercase tracking-wider block mb-1">
+                    ☀️ Morning
+                  </span>
+                  <div className="space-y-1">
+                    {builtRoutine.dailyPlan.morning.map((t) => (
+                      <div key={t.id} className="flex items-center justify-between gap-2">
+                        <span className="text-white font-semibold truncate">{t.title}</span>
+                        <span className="text-[10px] font-mono text-slate-400 shrink-0">{t.time}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-                <div className="flex items-center justify-between gap-2 border-t border-white/5 pt-2">
-                  <span className="font-bold text-teal-300 uppercase tracking-wider shrink-0">⚡ Afternoon</span>
-                  <span className="text-white font-semibold truncate">{builtRoutine.dailyPlan.afternoon[0].title}</span>
+                <div className="border-t border-white/5 pt-2.5">
+                  <span className="font-bold text-teal-300 uppercase tracking-wider block mb-1">
+                    ⚡ Afternoon
+                  </span>
+                  <div className="space-y-1">
+                    {builtRoutine.dailyPlan.afternoon.map((t) => (
+                      <div key={t.id} className="flex items-center justify-between gap-2">
+                        <span className="text-white font-semibold truncate">{t.title}</span>
+                        <span className="text-[10px] font-mono text-slate-400 shrink-0">{t.time}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-                <div className="flex items-center justify-between gap-2 border-t border-white/5 pt-2">
-                  <span className="font-bold text-orange-300 uppercase tracking-wider shrink-0">🌙 Evening</span>
-                  <span className="text-white font-semibold truncate">{builtRoutine.dailyPlan.evening[0].title}</span>
+                <div className="border-t border-white/5 pt-2.5">
+                  <span className="font-bold text-orange-300 uppercase tracking-wider block mb-1">
+                    🌙 Evening
+                  </span>
+                  <div className="space-y-1">
+                    {builtRoutine.dailyPlan.evening.map((t) => (
+                      <div key={t.id} className="flex items-center justify-between gap-2">
+                        <span className="text-white font-semibold truncate">{t.title}</span>
+                        <span className="text-[10px] font-mono text-slate-400 shrink-0">{t.time}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </div>
+
+              <p className="text-[11px] font-mono text-emerald-300 mb-5 flex items-center justify-center gap-1.5">
+                <Check className="w-3.5 h-3.5" />
+                <span>Auto-synced to your Daily Routine &amp; WelBuddy Tasks</span>
+              </p>
 
               <div className="flex flex-col items-center gap-3">
                 <button
@@ -790,6 +1042,15 @@ Take the free 2-minute diagnostic audit: https://app.welgpt.space/quiz`;
                 >
                   <span>Start My Routine Free</span>
                   <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => router.push("/coach?tab=tasks")}
+                  className="inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-full bg-teal-500/15 hover:bg-teal-500/25 border border-teal-400/35 text-teal-200 font-semibold text-xs tracking-wide transition-all"
+                >
+                  <span>Open My Personalized WelBuddy Tasks</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
                 </button>
 
                 <Link
@@ -895,6 +1156,9 @@ Take the free 2-minute diagnostic audit: https://app.welgpt.space/quiz`;
                   stopAudio();
                   setAnswers({});
                   setSelectedOptionIndex({});
+                  setShowGoalStep(false);
+                  setSelectedGoals(["Focus", "Better Habits"]);
+                  setScheduleStyle("standard");
                   setCurrentStep(0);
                   setShowResult(false);
                 }}

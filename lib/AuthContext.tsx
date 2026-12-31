@@ -117,6 +117,7 @@ export interface RoutineTask {
   title: string;
   desc: string;
   completed?: boolean;
+  goalTag?: string;
 }
 
 export interface UserProfile {
